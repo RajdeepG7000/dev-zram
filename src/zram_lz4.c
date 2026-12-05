@@ -1,6 +1,7 @@
 /*
- * zram_lz4.c - Thin, bounds-checked wrapper over canonical system/SDK liblz4
- * (QNX SDP 8.0 <lz4/lz4.h> / LZ4_compress_default & LZ4_decompress_safe).
+ * zram_lz4.c - Zero-runtime-malloc wrapper over canonical system/SDK liblz4
+ * using stack-allocated LZ4_stream_t + LZ4_compress_fast_extState() and
+ * LZ4_decompress_safe().
  *
  * SPDX-License-Identifier: MIT
  */
@@ -37,8 +38,13 @@ int zram_lz4_compress(const uint8_t *src, size_t src_len,
         return 0;
     }
     int cap = (dst_cap > (size_t)INT_MAX) ? INT_MAX : (int)dst_cap;
-    return LZ4_compress_default((const char *)src, (char *)dst,
-                                (int)src_len, cap);
+
+    /* Stack-allocated LZ4_stream_t (~16 KiB) guarantees zero runtime malloc()
+     * inside liblz4 across all target builds. */
+    LZ4_stream_t stream_state;
+    return LZ4_compress_fast_extState(&stream_state,
+                                      (const char *)src, (char *)dst,
+                                      (int)src_len, cap, 1);
 }
 
 int zram_lz4_decompress(const uint8_t *src, size_t src_len,

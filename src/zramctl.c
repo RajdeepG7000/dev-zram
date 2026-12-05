@@ -169,6 +169,9 @@ static int cmd_status(const char *dev_path, bool json_mode)
                "  \"snapshot_active\": %" PRIu64 ",\n"
                "  \"snapshot_latency_us\": %" PRIu64 ",\n"
                "  \"snapshot_cow_faults\": %" PRIu64 ",\n"
+               "  \"slab_arena_bytes\": %" PRIu64 ",\n"
+               "  \"slab_used_bytes\": %" PRIu64 ",\n"
+               "  \"runtime_malloc_calls\": %" PRIu64 ",\n"
                "  \"failed_reads\": %" PRIu64 ",\n"
                "  \"failed_writes\": %" PRIu64 "\n"
                "}\n",
@@ -198,12 +201,16 @@ static int cmd_status(const char *dev_path, bool json_mode)
                st.snapshot_active,
                st.snapshot_latency_us,
                st.snapshot_cow_faults,
+               st.slab_arena_bytes,
+               st.slab_used_bytes,
+               st.runtime_malloc_calls,
                st.failed_reads,
                st.failed_writes);
         return EXIT_SUCCESS;
     }
 
     char disk_str[64], lim_str[64], orig_str[64], compr_str[64], used_str[64], max_str[64];
+    char arena_str[64], slab_used_str[64];
     format_human_bytes(st.disksize_bytes, disk_str, sizeof(disk_str));
     if (st.mem_limit_bytes == 0ULL) {
         (void)snprintf(lim_str, sizeof(lim_str), "unlimited (0 B)");
@@ -214,6 +221,8 @@ static int cmd_status(const char *dev_path, bool json_mode)
     format_human_bytes(st.compr_data_bytes, compr_str, sizeof(compr_str));
     format_human_bytes(st.mem_used_total, used_str, sizeof(used_str));
     format_human_bytes(st.mem_used_max, max_str, sizeof(max_str));
+    format_human_bytes(st.slab_arena_bytes, arena_str, sizeof(arena_str));
+    format_human_bytes(st.slab_used_bytes, slab_used_str, sizeof(slab_used_str));
 
     printf("Device:             %s\n"
            "Logical Disk Size:  %s\n"
@@ -221,6 +230,7 @@ static int cmd_status(const char *dev_path, bool json_mode)
            "Original Data:      %s\n"
            "Compressed Data:    %s\n"
            "Total RAM Used:     %s (peak: %s)\n"
+           "Slab Arena (mmap):  %s used / %s (runtime_malloc_calls=%" PRIu64 ")\n"
            "Compression Ratio:  %.2fx (RAM saved: %.2f%%)\n"
            "Pages (4 KiB):      %" PRIu64 " used / %" PRIu64 " total (free=%" PRIu64
            ", zero=%" PRIu64 ", lz4=%" PRIu64 ", zstd=%" PRIu64 ", raw=%" PRIu64 ")\n"
@@ -236,6 +246,9 @@ static int cmd_status(const char *dev_path, bool json_mode)
            compr_str,
            used_str,
            max_str,
+           slab_used_str,
+           arena_str,
+           st.runtime_malloc_calls,
            ratio,
            saved_pct,
            st.pages_used,

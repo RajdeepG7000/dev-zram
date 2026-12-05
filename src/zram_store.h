@@ -1,8 +1,8 @@
 /*
- * zram_store.h - 4 KiB page-table compressed RAM backing store with zero-page
- * deduplication, priority-aware LZ4 fast path + idle Zstd compaction,
- * reference-counted <100 us Copy-on-Write snapshots, hard mem_limit
- * enforcement, discard reclamation, and striped PTHREAD_PRIO_INHERIT mutexes.
+ * zram_store.h - 4 KiB page-table compressed RAM backing store with a bounded,
+ * zero-runtime-malloc mmap size-class slab arena, zero-page deduplication,
+ * lock-dropped LZ4 fast path + idle Zstd compaction, <100 us pointer-free CoW
+ * snapshots, and 16 striped PTHREAD_PRIO_INHERIT mutexes.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -20,6 +20,13 @@
 extern "C" {
 #endif
 
+/*
+ * On QNX 8.0, every PTHREAD_PRIO_INHERIT mutex lock/unlock enters procnto via
+ * SyncMutexLock/SyncMutexUnlock. 16 stripes = 4x the default 4-thread resmgr
+ * pool (with full-page LZ4 + zero-check lock-dropped outside the mutex) while
+ * cutting atomic CoW snapshot kernel traps 4x so snapshot_latency_us stays
+ * well below <100 us even under heavy Core-0 contention.
+ */
 #define ZRAM_NUM_LOCK_STRIPES 16U
 
 typedef struct zram_store zram_store_t;
@@ -50,19 +57,10 @@ int zram_store_reset(zram_store_t *store);
 
 int zram_store_set_mem_limit(zram_store_t *store, uint64_t mem_limit_bytes);
 
-/*
- * Atomically create/refresh a zero-payload-copy CoW snapshot of all slots in
- * <100 us by retaining existing refcounted compressed/raw blobs.
- */
 int zram_store_snapshot(zram_store_t *store, zram_snap_info_t *out_info);
 
 bool zram_store_has_snapshot(zram_store_t *store);
 
-/*
- * Scan up to `max_pages` cold LZ4 pages (older than `min_age_ns` nanoseconds)
- * and recompress with Zstd (level 3) outside stripe locks when Zstd saves at
- * least ZRAM_ZSTD_MIN_SAVING_BYTES (64 B).
- */
 int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
                             uint64_t min_age_ns, uint32_t *compacted_out);
 

@@ -32,6 +32,7 @@ union _dispatch_context;
 #include <sys/procmgr.h>
 #include <sys/resmgr.h>
 #include <sys/stat.h>
+#include <sys/syspage.h>
 #include <sys/trace.h>
 #include <share.h>
 
@@ -178,6 +179,9 @@ static size_t zram_format_stats_json(const zram_dev_node_t *node,
         "  \"snapshot_active\": %" PRIu64 ",\n"
         "  \"snapshot_latency_us\": %" PRIu64 ",\n"
         "  \"snapshot_cow_faults\": %" PRIu64 ",\n"
+        "  \"slab_arena_bytes\": %" PRIu64 ",\n"
+        "  \"slab_used_bytes\": %" PRIu64 ",\n"
+        "  \"runtime_malloc_calls\": %" PRIu64 ",\n"
         "  \"failed_reads\": %" PRIu64 ",\n"
         "  \"failed_writes\": %" PRIu64 "\n"
         "}\n",
@@ -207,6 +211,9 @@ static size_t zram_format_stats_json(const zram_dev_node_t *node,
         st.snapshot_active,
         st.snapshot_latency_us,
         st.snapshot_cow_faults,
+        st.slab_arena_bytes,
+        st.slab_used_bytes,
+        st.runtime_malloc_calls,
         st.failed_reads,
         st.failed_writes);
 
@@ -587,17 +594,20 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
         return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + sizeof(info));
     }
 
-    case DCMD_ZRAM_GET_STATS: {
+    case DCMD_ZRAM_GET_STATS:
+    case (int)__DIOF(ZRAM_DCMD_CLASS, 0x40, uint64_t[23]): {
         zram_trace_str(node, ZRAM_TRACE_EVT_DEVCTL, "zram devctl GET_STATS");
         zram_stats_t st;
         int rc = zram_store_get_stats(node->store, &st);
         if (rc != 0) {
             return rc;
         }
+        size_t out_sz = (dcmd == (int)DCMD_ZRAM_GET_STATS)
+                      ? sizeof(st) : (23U * sizeof(uint64_t));
         memset(&msg->o, 0, sizeof(msg->o));
-        msg->o.nbytes = sizeof(st);
-        memcpy(_DEVCTL_DATA(msg->o), &st, sizeof(st));
-        return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + sizeof(st));
+        msg->o.nbytes = out_sz;
+        memcpy(_DEVCTL_DATA(msg->o), &st, out_sz);
+        return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + out_sz);
     }
 
     case DCMD_ZRAM_RESET: {
@@ -839,15 +849,61 @@ static int parse_size_bytes(const char *str, uint64_t *out)
     return 0;
 }
 
+static int apply_inherited_runmask(uint64_t mask, uint64_t *effective_out)
+{
+    unsigned num_cpu = _syspage_ptr->num_cpu;
+    if (num_cpu == 0U) {
+        num_cpu = 1U;
+    }
+    int rsize = RMSK_SIZE(num_cpu);
+    size_t buf_bytes = sizeof(int) + 2U * (size_t)rsize * sizeof(unsigned);
+    void *buf = calloc(1U, buf_bytes);
+    if (buf == NULL) {
+        return ENOMEM;
+    }
+
+    int *sizep = (int *)buf;
+    unsigned *rmask = (unsigned *)((char *)buf + sizeof(int));
+    unsigned *imask = rmask + rsize;
+    *sizep = rsize;
+
+    uint64_t eff = 0ULL;
+    unsigned limit = (num_cpu < 64U) ? num_cpu : 64U;
+    for (unsigned cpu = 0U; cpu < limit; ++cpu) {
+        if ((mask & (1ULL << cpu)) != 0ULL) {
+            RMSK_SET(cpu, rmask);
+            RMSK_SET(cpu, imask);
+            eff |= (1ULL << cpu);
+        }
+    }
+    if (eff == 0ULL) {
+        free(buf);
+        return EINVAL;
+    }
+
+    if (ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, buf) == -1) {
+        int err = errno;
+        free(buf);
+        return (err != 0) ? err : EPERM;
+    }
+
+    free(buf);
+    if (effective_out != NULL) {
+        *effective_out = eff;
+    }
+    return 0;
+}
+
 static void print_usage(const char *prog)
 {
     fprintf(stderr,
-            "Usage: %s [options]\n"
+            "Usage: %s [options] [device]\n"
             "Options:\n"
             "  -d, --device <path>         Device path (default: /dev/zram0)\n"
             "  -s, --size <bytes>          Logical disk size, e.g. 32M (default: 32M)\n"
             "  -m, --mem-limit <bytes>     Physical compressed RAM limit, 0=none (default: 16M)\n"
             "  -t, --threads <count>       Worker thread pool count (default: 4)\n"
+            "  -r, --runmask <hex>         QNX CPU core affinity mask for all threads (e.g. 0x1)\n"
             "      --bg-zstd               Enable Priority-8 idle Zstd cold-page compactor\n"
             "  -p, --rt-prio-cutoff <prio> RT fast-path priority cutoff (default: 15)\n"
             "      --trace                 Emit QNX TraceEvent() user trace markers\n"
@@ -863,6 +919,8 @@ int main(int argc, char **argv)
     uint64_t mem_limit_bytes = 16ULL * 1024ULL * 1024ULL;
     unsigned num_threads = 4U;
     int rt_prio_cutoff = ZRAM_DEFAULT_RT_PRIO_CUTOFF;
+    uint64_t runmask = 0ULL;
+    bool have_runmask = false;
     bool bg_zstd = false;
     bool trace_enabled = false;
     bool daemonize = false;
@@ -873,6 +931,7 @@ int main(int argc, char **argv)
         { "mem-limit",      required_argument, NULL, 'm' },
         { "threads",        required_argument, NULL, 't' },
         { "rt-prio-cutoff", required_argument, NULL, 'p' },
+        { "runmask",        required_argument, NULL, 'r' },
         { "bg-zstd",        no_argument,       NULL,  3  },
         { "trace",          no_argument,       NULL,  1  },
         { "daemon",         no_argument,       NULL,  2  },
@@ -881,7 +940,7 @@ int main(int argc, char **argv)
     };
 
     int opt = 0;
-    while ((opt = getopt_long(argc, argv, "d:s:m:t:p:h", long_opts, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "d:s:m:t:p:r:h", long_opts, NULL)) != -1) {
         switch (opt) {
         case 'd':
             dev_path = optarg;
@@ -918,6 +977,18 @@ int main(int argc, char **argv)
             rt_prio_cutoff = (int)v;
             break;
         }
+        case 'r': {
+            char *end = NULL;
+            errno = 0;
+            unsigned long long v = strtoull(optarg, &end, 0);
+            if (errno != 0 || end == optarg || *end != '\0' || v == 0ULL) {
+                fprintf(stderr, "dev-zram: invalid --runmask '%s'\n", optarg);
+                return EXIT_FAILURE;
+            }
+            runmask = (uint64_t)v;
+            have_runmask = true;
+            break;
+        }
         case 3:
             bg_zstd = true;
             break;
@@ -936,6 +1007,15 @@ int main(int argc, char **argv)
         }
     }
 
+    if (optind < argc) {
+        dev_path = argv[optind++];
+    }
+    if (optind < argc) {
+        fprintf(stderr, "dev-zram: unexpected argument '%s'\n", argv[optind]);
+        print_usage(argv[0]);
+        return EXIT_FAILURE;
+    }
+
     if (disksize_bytes < ZRAM_PAGE_SIZE ||
         (disksize_bytes % ZRAM_PAGE_SIZE) != 0ULL) {
         fprintf(stderr,
@@ -947,6 +1027,18 @@ int main(int argc, char **argv)
     if (strlen(dev_path) + 8U >= sizeof(((zram_dev_node_t *)0)->dev_path)) {
         fprintf(stderr, "dev-zram: --device path too long\n");
         return EXIT_FAILURE;
+    }
+
+    uint64_t effective_runmask = 0ULL;
+    if (have_runmask) {
+        int rrc = apply_inherited_runmask(runmask, &effective_runmask);
+        if (rrc != 0) {
+            fprintf(stderr,
+                    "dev-zram: failed to apply --runmask 0x%" PRIx64
+                    " (num_cpu=%u): %s\n",
+                    runmask, (unsigned)_syspage_ptr->num_cpu, strerror(rrc));
+            return EXIT_FAILURE;
+        }
     }
 
     char stats_path[272];
@@ -1127,11 +1219,18 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
     } else {
+        char rmask_str[32];
+        if (have_runmask) {
+            (void)snprintf(rmask_str, sizeof(rmask_str),
+                           "0x%" PRIx64, effective_runmask);
+        } else {
+            (void)snprintf(rmask_str, sizeof(rmask_str), "all");
+        }
         fprintf(stdout,
                 "dev-zram: attached %s (+ %s, %s) size=%" PRIu64 "B mem_limit=%" PRIu64
-                "B threads=%u bg_zstd=%s rt_cutoff=%d trace=%s\n",
+                "B threads=%u runmask=%s bg_zstd=%s rt_cutoff=%d trace=%s\n",
                 dev_path, stats_path, snap_path,
-                disksize_bytes, mem_limit_bytes, num_threads,
+                disksize_bytes, mem_limit_bytes, num_threads, rmask_str,
                 bg_zstd ? "on" : "off", rt_prio_cutoff,
                 trace_enabled ? "on" : "off");
         (void)fflush(stdout);

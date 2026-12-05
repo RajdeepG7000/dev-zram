@@ -248,6 +248,10 @@ typedef struct ctrl_config {
     double      collision_thresh;
     int         rt_prio;
     int         rec_prio;
+    int         rt_core;
+    uint32_t    isolation_cycles;
+    const char *output_path;
+    const char *bench_label;
     bool        verbose;
 } ctrl_config_t;
 
@@ -257,6 +261,9 @@ typedef struct arm_ctrl_ctx {
     int                 zram_ctrl_fd;
     int                 write_fd;
     bool                use_record_file;
+    bool                mlockall_active;
+    int                 effective_rt_core;
+    uint32_t            num_cpu;
 
     /* Lock-free inter-thread mailboxes & SPSC ring */
     plant_mailbox_t     plant_mb;
@@ -359,6 +366,70 @@ static uint64_t hires_ns(void)
     }
     uint64_t cyc = ClockCycles();
     return (uint64_t)(((__uint128_t)cyc * 1000000000ULL) / (__uint128_t)cps);
+}
+
+/* Prefault all 4 KiB pages of a pre-allocated buffer so wired RT memory never faults */
+static void prefault_buffer(void *buf, size_t len)
+{
+    volatile uint8_t *p = (volatile uint8_t *)buf;
+    for (size_t off = 0U; off < len; off += ZRAM_PAGE_SIZE) {
+        p[off] = p[off];
+    }
+    if (len > 0U) {
+        p[len - 1U] = p[len - 1U];
+    }
+}
+
+/* Prefault 16 KiB of RT thread stack at entry before entering the 500 Hz control loop */
+static __attribute__((noinline)) void prefault_rt_stack(void)
+{
+    volatile uint8_t probe[16384];
+    for (size_t i = 0U; i < sizeof(probe); i += ZRAM_PAGE_SIZE) {
+        probe[i] = 0U;
+    }
+    probe[sizeof(probe) - 1U] = 0U;
+}
+
+/* Pin calling thread to a specific QNX 8.0 CPU core via ThreadCtl(_NTO_TCTL_RUNMASK) */
+static int pin_current_thread_core(int cpu, const char *label)
+{
+    uint32_t ncpu = (uint32_t)_syspage_ptr->num_cpu;
+    if (cpu < 0 || (uint32_t)cpu >= ncpu) {
+        fprintf(stderr,
+                "[qnx-arm-rt-ctrl] WARN: cannot pin %s to core %d (num_cpu=%u); leaving unpinned.\n",
+                label, cpu, ncpu);
+        return -1;
+    }
+
+    int rc;
+    if (cpu < 32) {
+        uintptr_t mask = (uintptr_t)(1U << (unsigned)cpu);
+        rc = ThreadCtl(_NTO_TCTL_RUNMASK, (void *)mask);
+    } else {
+        int rsize = RMSK_SIZE((int)ncpu);
+        if (rsize <= 0 || rsize > 8) {
+            return -1;
+        }
+        struct {
+            int      size;
+            unsigned masks[16];
+        } req;
+        memset(&req, 0, sizeof(req));
+        req.size = rsize;
+        unsigned *rmaskp = req.masks;
+        unsigned *imaskp = req.masks + rsize;
+        RMSK_SET(cpu, rmaskp);
+        RMSK_SET(cpu, imaskp);
+        rc = ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, &req);
+    }
+
+    if (rc != 0) {
+        fprintf(stderr,
+                "[qnx-arm-rt-ctrl] WARN: ThreadCtl(_NTO_TCTL_RUNMASK, core=%d) failed for %s: %s\n",
+                cpu, label, strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 
 static int cmp_double(const void *a, const void *b)
@@ -776,6 +847,11 @@ static bool verify_episode_page(const episode_page_t *page,
 static void *rt_control_thread(void *arg)
 {
     arm_ctrl_ctx_t *ctx = (arm_ctrl_ctx_t *)arg;
+
+    prefault_rt_stack();
+    if (ctx->effective_rt_core >= 0) {
+        (void)pin_current_thread_core(ctx->effective_rt_core, "RT-Control(Thread 2)");
+    }
 
     int pol = 0;
     struct sched_param sp;
@@ -1242,6 +1318,10 @@ static void *recorder_thread(void *arg)
 {
     arm_ctrl_ctx_t *ctx = (arm_ctrl_ctx_t *)arg;
 
+    if (ctx->effective_rt_core > 0 && ctx->num_cpu > 1U) {
+        (void)pin_current_thread_core(0, "Recorder(Thread 3)");
+    }
+
     int pol = 0;
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
@@ -1533,6 +1613,310 @@ static int spawn_rt_thread(pthread_t *tid, void *(*fn)(void *), void *arg,
     return rc;
 }
 
+/*
+ * ============================================================================
+ * STANDALONE FREEDOM-FROM-INTERFERENCE BENCHMARK (--isolation-bench <N>)
+ * Runs the exact Priority-25 wired RT 500 Hz control + 4 KiB CRC32 SPSC loop
+ * without opening a TCP socket or /dev/zram0, reporting hardware ClockCycles()
+ * period jitter JSON for Condition A (idle) vs Condition B (dev-zram stress).
+ * ============================================================================
+ */
+typedef struct isolation_bench_arg {
+    arm_ctrl_ctx_t *ctx;
+    uint32_t        cycles;
+    double         *samples;
+    uint32_t        cycles_done;
+    uint32_t        deadline_misses;
+    uint32_t        actual_rt_prio;
+} isolation_bench_arg_t;
+
+/*
+ * Zero-stdio, zero-snprintf 4 KiB SPSC frame encoder used by --isolation-bench
+ * so the Priority-25 RT compute window performs only deterministic math,
+ * memcpy, and IEEE CRC32 (no libc vfprintf/float formatting overhead).
+ */
+static void encode_rt_binary_frame(episode_page_t *page,
+                                   uint64_t episode_id,
+                                   uint32_t seq,
+                                   double rt_t_s,
+                                   const double q[ARM_NUM_JOINTS],
+                                   const double dq[ARM_NUM_JOINTS],
+                                   const double q_ref[ARM_NUM_JOINTS],
+                                   const double tau[ARM_NUM_JOINTS],
+                                   double ext_torque_norm,
+                                   double jitter_us,
+                                   uint64_t now_ns)
+{
+    page->hdr.magic = EPISODE_FRAME_MAGIC;
+    page->hdr.episode_id = episode_id;
+    page->hdr.seq = seq;
+    page->hdr.flags = 0U;
+    page->hdr.crc32 = 0U;
+    page->hdr.slog_len = 0U;
+    page->hdr.t_s = rt_t_s;
+    memcpy(page->hdr.q, q, sizeof(page->hdr.q));
+    memcpy(page->hdr.dq, dq, sizeof(page->hdr.dq));
+    memcpy(page->hdr.q_ref, q_ref, sizeof(page->hdr.q_ref));
+    memcpy(page->hdr.tau, tau, sizeof(page->hdr.tau));
+    page->hdr.ext_torque_norm = ext_torque_norm;
+    page->hdr.jitter_us = jitter_us;
+    page->hdr.qnx_mono_ns = now_ns;
+    page->hdr.crc32 = crc32_compute(page, sizeof(*page));
+}
+
+static void *isolation_bench_thread(void *arg)
+{
+    isolation_bench_arg_t *ba = (isolation_bench_arg_t *)arg;
+    arm_ctrl_ctx_t *ctx = ba->ctx;
+
+    prefault_rt_stack();
+    if (ctx->effective_rt_core >= 0) {
+        (void)pin_current_thread_core(ctx->effective_rt_core, "IsolationBench(Thread 2)");
+    }
+
+    int pol = 0;
+    struct sched_param sp;
+    memset(&sp, 0, sizeof(sp));
+    (void)pthread_getschedparam(pthread_self(), &pol, &sp);
+    ba->actual_rt_prio = (uint32_t)sp.sched_priority;
+
+    double q[ARM_NUM_JOINTS]      = { 0.0, 0.28, 0.12, 0.0, -0.45, 0.50 };
+    double dq[ARM_NUM_JOINTS]     = { 0.0, 0.0,  0.0,  0.0,  0.0,  0.0  };
+    double q_halt[ARM_NUM_JOINTS] = { 0.0, 0.0,  0.0,  0.0,  0.0,  0.0  };
+    double q_ref[ARM_NUM_JOINTS];
+    double dq_ref[ARM_NUM_JOINTS];
+    double tau[ARM_NUM_JOINTS];
+    const uint64_t ep_id = 0x49534F4C424E4348ULL; /* "ISOLBNCH" */
+
+    /* 5-tick warmup to align cleanly with the 250 us QNX kernel timer phase */
+    uint64_t next_tick_ns = monotonic_ns();
+    for (uint32_t w = 0U; w < 5U && !g_stop; ++w) {
+        next_tick_ns += ARM_PERIOD_NS;
+        struct timespec ts_w;
+        ts_w.tv_sec = (time_t)(next_tick_ns / 1000000000ULL);
+        ts_w.tv_nsec = (long)(next_tick_ns % 1000000000ULL);
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts_w, NULL) == EINTR) {
+            if (g_stop) {
+                break;
+            }
+        }
+    }
+
+    /*
+     * Measure per-cycle hardware ClockCycles() period jitter over each 2.000 ms
+     * interval (eliminating cumulative cross-clock ppm skew between boot-calibrated
+     * TSC cycles_per_sec and CLOCK_MONOTONIC over multi-second runs), while
+     * checking RT compute deadline budget via ClockCycles() (matching rt_control_thread).
+     */
+    next_tick_ns = monotonic_ns();
+    uint64_t c_prev_wake = hires_ns();
+    uint32_t misses = 0U;
+    uint32_t done = 0U;
+
+    for (uint32_t i = 0U; i < ba->cycles && !g_stop; ++i) {
+        next_tick_ns += ARM_PERIOD_NS;
+
+        struct timespec ts_next;
+        ts_next.tv_sec = (time_t)(next_tick_ns / 1000000000ULL);
+        ts_next.tv_nsec = (long)(next_tick_ns % 1000000000ULL);
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts_next, NULL) == EINTR) {
+            if (g_stop) {
+                break;
+            }
+        }
+
+        uint64_t c_wake = hires_ns();
+        uint64_t t_wake_mono = monotonic_ns();
+        uint64_t actual_period_ns = (c_wake >= c_prev_wake) ? (c_wake - c_prev_wake) : ARM_PERIOD_NS;
+        int64_t period_err_ns = (int64_t)actual_period_ns - (int64_t)ARM_PERIOD_NS;
+        double jitter_us = fabs((double)period_err_ns) / 1000.0;
+        c_prev_wake = c_wake;
+
+        double rt_t_s = (double)i * 0.002;
+        compute_reference(rt_t_s, q_ref, dq_ref);
+        compute_control_torque(q, dq, q_ref, dq_ref, q_halt, false, tau);
+        cmd_mailbox_write(&ctx->cmd_mb, i + 1U, 0U, tau, q_ref, jitter_us, 0.0);
+
+        for (size_t j = 0U; j < ARM_NUM_JOINTS; ++j) {
+            q[j] = q_ref[j] - 0.004 * sin(rt_t_s + (double)j);
+            dq[j] = dq_ref[j];
+        }
+
+        /* Deterministic 4 KiB SPSC frame + IEEE CRC32 (zero snprintf / zero I/O) */
+        spsc_slot_t *slot = &ctx->ring.slots[i & SPSC_RING_MASK];
+        encode_rt_binary_frame(&slot->page, ep_id, i, rt_t_s, q, dq, q_ref, tau,
+                               0.18, jitter_us, c_wake);
+        slot->seq = i;
+        slot->zram_slot = i % EPISODE_RING_SLOTS;
+        slot->trigger_snapshot = 0U;
+
+        /* Check QNX Priority-25 RT compute budget (matching rt_control_thread);
+         * resync CLOCK_MONOTONIC phase if host QEMU hypervisor stalled a vCPU tick. */
+        uint64_t c_done = hires_ns();
+        uint64_t exec_ns = (c_done >= c_wake) ? (c_done - c_wake) : 0ULL;
+        if (exec_ns > ARM_PERIOD_NS) {
+            misses++;
+        }
+        if (t_wake_mono > next_tick_ns + ARM_PERIOD_NS) {
+            next_tick_ns = t_wake_mono;
+        }
+        ba->samples[done++] = jitter_us;
+    }
+
+    ba->cycles_done = done;
+    ba->deadline_misses = misses;
+    return NULL;
+}
+
+static void write_json_escaped(FILE *fp, const char *s)
+{
+    fputc('"', fp);
+    for (const char *p = (s != NULL) ? s : ""; *p != '\0'; ++p) {
+        if (*p == '"' || *p == '\\') {
+            fputc('\\', fp);
+            fputc(*p, fp);
+        } else if ((unsigned char)*p >= 0x20U) {
+            fputc(*p, fp);
+        }
+    }
+    fputc('"', fp);
+}
+
+static void emit_isolation_json(FILE *fp,
+                                const char *label,
+                                uint32_t cycles,
+                                uint32_t rt_prio,
+                                int rt_core,
+                                uint32_t num_cpu,
+                                bool mlockall_active,
+                                double p50,
+                                double p99,
+                                double max_j,
+                                double mean_j,
+                                uint32_t deadline_misses)
+{
+    fprintf(fp, "{\n");
+    fprintf(fp, "  \"label\": ");
+    write_json_escaped(fp, label);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"cycles\": %u,\n", cycles);
+    fprintf(fp, "  \"period_us\": %u,\n", 2000U);
+    fprintf(fp, "  \"rt_prio\": %u,\n", rt_prio);
+    fprintf(fp, "  \"rt_core\": %d,\n", rt_core);
+    fprintf(fp, "  \"num_cpu\": %u,\n", num_cpu);
+    fprintf(fp, "  \"mlockall_active\": %s,\n", mlockall_active ? "true" : "false");
+    fprintf(fp, "  \"p50_jitter_us\": %.2f,\n", p50);
+    fprintf(fp, "  \"p99_jitter_us\": %.2f,\n", p99);
+    fprintf(fp, "  \"max_jitter_us\": %.2f,\n", max_j);
+    fprintf(fp, "  \"mean_jitter_us\": %.2f,\n", mean_j);
+    fprintf(fp, "  \"deadline_misses\": %u,\n", deadline_misses);
+    fprintf(fp, "  \"measured_on\": \"QNX 8.0 QEMU + KVM\"\n");
+    fprintf(fp, "}\n");
+}
+
+static int run_isolation_bench(arm_ctrl_ctx_t *ctx,
+                               bool clock_period_changed,
+                               const struct _clockperiod *old_cp)
+{
+    size_t ring_bytes = SPSC_RING_CAP * sizeof(spsc_slot_t);
+    size_t jitter_bytes = (size_t)ctx->cfg.isolation_cycles * sizeof(double);
+
+    ctx->ring.slots = calloc(SPSC_RING_CAP, sizeof(spsc_slot_t));
+    ctx->jitter_samples = malloc(jitter_bytes);
+    if (ctx->ring.slots == NULL || ctx->jitter_samples == NULL) {
+        fprintf(stderr, "[qnx-arm-rt-ctrl] ERROR: failed to allocate isolation bench buffers\n");
+        free(ctx->ring.slots);
+        free(ctx->jitter_samples);
+        if (clock_period_changed) {
+            (void)ClockPeriod(CLOCK_REALTIME, old_cp, NULL, 0);
+        }
+        return EXIT_FAILURE;
+    }
+
+    if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
+        ctx->mlockall_active = true;
+    } else {
+        ctx->mlockall_active = false;
+        fprintf(stderr,
+                "[qnx-arm-rt-ctrl] WARN: mlockall(MCL_CURRENT|MCL_FUTURE) failed (%s); continuing unlocked.\n",
+                strerror(errno));
+    }
+    prefault_buffer(ctx->ring.slots, ring_bytes);
+    prefault_buffer(ctx->jitter_samples, jitter_bytes);
+
+    /* Keep waiter main thread on Core 0 when dedicating RT core > 0 */
+    if (ctx->effective_rt_core > 0 && ctx->num_cpu > 1U) {
+        (void)pin_current_thread_core(0, "IsolationMain(Thread 1)");
+    }
+
+    isolation_bench_arg_t ba;
+    memset(&ba, 0, sizeof(ba));
+    ba.ctx = ctx;
+    ba.cycles = ctx->cfg.isolation_cycles;
+    ba.samples = ctx->jitter_samples;
+
+    pthread_t bench_tid;
+    if (spawn_rt_thread(&bench_tid, isolation_bench_thread, &ba, SCHED_FIFO,
+                        ctx->cfg.rt_prio, "IsolationBench(Thread 2)") != 0) {
+        fprintf(stderr, "[qnx-arm-rt-ctrl] ERROR: failed to spawn isolation bench RT thread\n");
+        free(ctx->ring.slots);
+        free(ctx->jitter_samples);
+        if (clock_period_changed) {
+            (void)ClockPeriod(CLOCK_REALTIME, old_cp, NULL, 0);
+        }
+        return EXIT_FAILURE;
+    }
+
+    (void)pthread_join(bench_tid, NULL);
+
+    if (clock_period_changed) {
+        (void)ClockPeriod(CLOCK_REALTIME, old_cp, NULL, 0);
+    }
+
+    double p50 = 0.0, p99 = 0.0, max_j = 0.0, mean_j = 0.0;
+    if (ba.cycles_done > 0U) {
+        double sum = 0.0;
+        for (uint32_t i = 0U; i < ba.cycles_done; ++i) {
+            sum += ba.samples[i];
+        }
+        mean_j = sum / (double)ba.cycles_done;
+        qsort(ba.samples, ba.cycles_done, sizeof(double), cmp_double);
+        p50 = percentile_sorted(ba.samples, ba.cycles_done, 50.0);
+        p99 = percentile_sorted(ba.samples, ba.cycles_done, 99.0);
+        max_j = ba.samples[ba.cycles_done - 1U];
+    }
+
+    const char *lbl = (ctx->cfg.bench_label != NULL && ctx->cfg.bench_label[0] != '\0')
+                          ? ctx->cfg.bench_label
+                          : "isolation_bench";
+
+    emit_isolation_json(stdout, lbl, ba.cycles_done, ba.actual_rt_prio,
+                        ctx->effective_rt_core, ctx->num_cpu,
+                        ctx->mlockall_active, p50, p99, max_j, mean_j,
+                        ba.deadline_misses);
+    fflush(stdout);
+
+    if (ctx->cfg.output_path != NULL && ctx->cfg.output_path[0] != '\0') {
+        FILE *fp = fopen(ctx->cfg.output_path, "w");
+        if (fp == NULL) {
+            fprintf(stderr, "[qnx-arm-rt-ctrl] ERROR: cannot open --output %s: %s\n",
+                    ctx->cfg.output_path, strerror(errno));
+            free(ctx->ring.slots);
+            free(ctx->jitter_samples);
+            return EXIT_FAILURE;
+        }
+        emit_isolation_json(fp, lbl, ba.cycles_done, ba.actual_rt_prio,
+                            ctx->effective_rt_core, ctx->num_cpu,
+                            ctx->mlockall_active, p50, p99, max_j, mean_j,
+                            ba.deadline_misses);
+        (void)fclose(fp);
+    }
+
+    free(ctx->ring.slots);
+    free(ctx->jitter_samples);
+    return EXIT_SUCCESS;
+}
+
 static void print_usage(const char *prog)
 {
     fprintf(stderr,
@@ -1544,6 +1928,10 @@ static void print_usage(const char *prog)
             "  --collision-thresh <N*m>   External torque halt threshold (default: %.1f)\n"
             "  --prio <1..63>             Thread 2 SCHED_FIFO RT control priority (default: %d)\n"
             "  --rec-prio <1..63>         Thread 3 Recorder thread priority (default: %d)\n"
+            "  --rt-core <cpu>            Pin Thread 2 to CPU core (-1 = unpinned; pins T1/T3 to Core 0)\n"
+            "  --isolation-bench <N>      Run standalone N-cycle 500 Hz RT isolation benchmark (no TCP/zram)\n"
+            "  --output <json_path>       Write --isolation-bench JSON report to file\n"
+            "  --label <str>              Label field for --isolation-bench JSON report\n"
             "  --verbose                  Verbose diagnostic output\n"
             "  -h, --help                 Show this help\n",
             prog, ARM_DEFAULT_PORT, ZRAM_DEFAULT_DEVICE_PATH,
@@ -1562,9 +1950,21 @@ int main(int argc, char **argv)
     ctx.cfg.collision_thresh = ARM_DEFAULT_COLLISION_NM;
     ctx.cfg.rt_prio = ARM_DEFAULT_RT_PRIO;
     ctx.cfg.rec_prio = ARM_DEFAULT_REC_PRIO;
+    ctx.cfg.rt_core = -1;
+    ctx.cfg.isolation_cycles = 0U;
+    ctx.cfg.output_path = NULL;
+    ctx.cfg.bench_label = "isolation_bench";
     ctx.cfg.verbose = false;
     ctx.zram_ctrl_fd = -1;
     ctx.write_fd = -1;
+    ctx.effective_rt_core = -1;
+
+    enum {
+        OPT_RT_CORE = 1000,
+        OPT_ISOLATION_BENCH,
+        OPT_OUTPUT,
+        OPT_LABEL
+    };
 
     static const struct option long_opts[] = {
         { "port",             required_argument, NULL, 'p' },
@@ -1574,6 +1974,10 @@ int main(int argc, char **argv)
         { "collision-thresh", required_argument, NULL, 'c' },
         { "prio",             required_argument, NULL, 'P' },
         { "rec-prio",         required_argument, NULL, 'R' },
+        { "rt-core",          required_argument, NULL, OPT_RT_CORE },
+        { "isolation-bench",  required_argument, NULL, OPT_ISOLATION_BENCH },
+        { "output",           required_argument, NULL, OPT_OUTPUT },
+        { "label",            required_argument, NULL, OPT_LABEL },
         { "verbose",          no_argument,       NULL, 'v' },
         { "help",             no_argument,       NULL, 'h' },
         { NULL, 0, NULL, 0 }
@@ -1603,6 +2007,18 @@ int main(int argc, char **argv)
         case 'R':
             ctx.cfg.rec_prio = (int)strtol(optarg, NULL, 10);
             break;
+        case OPT_RT_CORE:
+            ctx.cfg.rt_core = (int)strtol(optarg, NULL, 10);
+            break;
+        case OPT_ISOLATION_BENCH:
+            ctx.cfg.isolation_cycles = (uint32_t)strtoul(optarg, NULL, 10);
+            break;
+        case OPT_OUTPUT:
+            ctx.cfg.output_path = optarg;
+            break;
+        case OPT_LABEL:
+            ctx.cfg.bench_label = optarg;
+            break;
         case 'v':
             ctx.cfg.verbose = true;
             break;
@@ -1623,6 +2039,19 @@ int main(int argc, char **argv)
     (void)sigaction(SIGINT, &sa, NULL);
     (void)sigaction(SIGTERM, &sa, NULL);
 
+    /* Validate requested --rt-core against _syspage_ptr->num_cpu */
+    ctx.num_cpu = (uint32_t)_syspage_ptr->num_cpu;
+    if (ctx.cfg.rt_core >= 0) {
+        if ((uint32_t)ctx.cfg.rt_core < ctx.num_cpu) {
+            ctx.effective_rt_core = ctx.cfg.rt_core;
+        } else {
+            fprintf(stderr,
+                    "[qnx-arm-rt-ctrl] WARN: --rt-core %d exceeds available CPUs (num_cpu=%u); falling back to unpinned.\n",
+                    ctx.cfg.rt_core, ctx.num_cpu);
+            ctx.effective_rt_core = -1;
+        }
+    }
+
     /* Keep Thread 1 (Network Plant Bridge) at Priority 10 (below Priority-12
      * Recorder & Priority-25 RT Control so bridge TCP traffic never preempts
      * DCMD_ZRAM_SNAPSHOT or the 500 Hz RT control loop). */
@@ -1631,10 +2060,6 @@ int main(int argc, char **argv)
     bridge_sp.sched_priority = ARM_DEFAULT_BRIDGE_PRIO;
     (void)pthread_setschedparam(pthread_self(), SCHED_OTHER, &bridge_sp);
 
-    if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0 && ctx.cfg.verbose) {
-        fprintf(stderr, "[qnx-arm-rt-ctrl] NOTE: mlockall skipped (%s)\n", strerror(errno));
-    }
-
     /* Configure 250 us QNX kernel clock tick for crisp 500 Hz TIMER_ABSTIME wakeups */
     struct _clockperiod old_cp;
     struct _clockperiod new_cp;
@@ -1642,6 +2067,11 @@ int main(int argc, char **argv)
     memset(&new_cp, 0, sizeof(new_cp));
     new_cp.nsec = ARM_CLOCK_TICK_NS;
     bool clock_period_changed = (ClockPeriod(CLOCK_REALTIME, &new_cp, &old_cp, 0) == 0);
+
+    /* Standalone Freedom-From-Interference Benchmark Mode (--isolation-bench <N>) */
+    if (ctx.cfg.isolation_cycles > 0U) {
+        return run_isolation_bench(&ctx, clock_period_changed, &old_cp);
+    }
 
     /* Open dev-zram control handle (SH_DENYNO concurrent open) */
     ctx.zram_ctrl_fd = open(ctx.cfg.device_path, O_RDWR);
@@ -1679,10 +2109,13 @@ int main(int argc, char **argv)
     }
 
     /* Pre-allocate all lock-free SPSC ring & telemetry buffers upfront */
+    size_t ring_bytes = SPSC_RING_CAP * sizeof(spsc_slot_t);
+    size_t replay_bytes = EPISODE_REPLAY_MAX * sizeof(arm_replay_frame_t);
+    size_t jitter_bytes = EPISODE_MAX_JITTER_SAMPLES * sizeof(double);
     ctx.ring.slots = calloc(SPSC_RING_CAP, sizeof(spsc_slot_t));
     ctx.rec_page_scratch = malloc(sizeof(episode_page_t));
-    ctx.replay_buf = malloc(EPISODE_REPLAY_MAX * sizeof(arm_replay_frame_t));
-    ctx.jitter_samples = malloc(EPISODE_MAX_JITTER_SAMPLES * sizeof(double));
+    ctx.replay_buf = malloc(replay_bytes);
+    ctx.jitter_samples = malloc(jitter_bytes);
     ctx.jitter_cap = EPISODE_MAX_JITTER_SAMPLES;
 
     if (ctx.ring.slots == NULL || ctx.rec_page_scratch == NULL ||
@@ -1701,6 +2134,20 @@ int main(int argc, char **argv)
         }
         return EXIT_FAILURE;
     }
+
+    /* Wire all code, stack, SPSC ring, and jitter buffers in physical RAM before spawning RT thread */
+    if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
+        ctx.mlockall_active = true;
+    } else {
+        ctx.mlockall_active = false;
+        fprintf(stderr,
+                "[qnx-arm-rt-ctrl] WARN: mlockall(MCL_CURRENT|MCL_FUTURE) failed (%s); continuing unlocked.\n",
+                strerror(errno));
+    }
+    prefault_buffer(ctx.ring.slots, ring_bytes);
+    prefault_buffer(ctx.rec_page_scratch, sizeof(episode_page_t));
+    prefault_buffer(ctx.replay_buf, replay_bytes);
+    prefault_buffer(ctx.jitter_samples, jitter_bytes);
 
     (void)sem_init(&ctx.rt_start_sem, 0, 0);
     (void)sem_init(&ctx.rt_stopped_sem, 0, 0);
@@ -1722,6 +2169,11 @@ int main(int argc, char **argv)
             (void)ClockPeriod(CLOCK_REALTIME, &old_cp, NULL, 0);
         }
         return EXIT_FAILURE;
+    }
+
+    /* Pin Thread 1 (TCP Bridge) to housekeeping Core 0 when dedicating RT core > 0 */
+    if (ctx.effective_rt_core > 0 && ctx.num_cpu > 1U) {
+        (void)pin_current_thread_core(0, "NetBridge(Thread 1)");
     }
 
     /* Brief wait for worker threads to record their active QNX priorities */
@@ -1774,10 +2226,13 @@ int main(int argc, char **argv)
     }
 
     fprintf(stderr,
-            "[qnx-arm-rt-ctrl] Ready on TCP :%u (3-thread: P%u 500Hz RT zero-I/O | "
+            "[qnx-arm-rt-ctrl] Ready on TCP :%u (3-thread: P%u 500Hz RT zero-I/O core=%d/%u mlockall=%s | "
             "P%u Recorder -> %s | P%u 100Hz Bridge | snap=%s | thresh=%.1f N*m)\n",
             ctx.cfg.port,
             atomic_load(&ctx.active_rt_prio),
+            ctx.effective_rt_core,
+            ctx.num_cpu,
+            ctx.mlockall_active ? "on" : "off",
             atomic_load(&ctx.active_rec_prio),
             ctx.use_record_file ? ctx.cfg.record_file : ctx.cfg.device_path,
             (unsigned)ARM_DEFAULT_BRIDGE_PRIO,

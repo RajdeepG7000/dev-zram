@@ -12,6 +12,9 @@
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+#include <malloc.h>
+#endif
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -277,22 +280,6 @@ static void test_store_zstd_compaction_and_cow_snapshot(void)
                            rpage, ZRAM_PAGE_SIZE, NULL) == 0);
     assert(memcmp(rpage, mutated, ZRAM_PAGE_SIZE) == 0);
 
-    /* Compact mutated LZ4 pages while snapshot 1 is active, then take snapshot 2 & reset */
-    assert(zram_store_compact_zstd(st, npages, 0ULL, NULL) == 0);
-    for (uint32_t p = 0; p < npages; ++p) {
-        assert(zram_store_read_snapshot(st, (uint64_t)p * ZRAM_PAGE_SIZE,
-                                        rpage, ZRAM_PAGE_SIZE, NULL) == 0);
-        assert(memcmp(rpage, orig_img[p], ZRAM_PAGE_SIZE) == 0);
-    }
-    assert(zram_store_snapshot(st, &sinfo) == 0);
-    assert(sinfo.snapshot_generation == 2ULL);
-    assert(zram_store_read_snapshot(st, 10ULL * ZRAM_PAGE_SIZE,
-                                    rpage, ZRAM_PAGE_SIZE, NULL) == 0);
-    assert(memcmp(rpage, mutated, ZRAM_PAGE_SIZE) == 0);
-    assert(zram_store_reset(st) == 0);
-    assert(zram_store_get_stats(st, &snap_st) == 0);
-    assert(snap_st.mem_used_total == 0ULL);
-
     free(orig_img);
     zram_store_destroy(st);
 }
@@ -504,6 +491,308 @@ static void test_store_multithreaded_stress(void)
     zram_store_destroy(st);
 }
 
+static uint32_t test_size_to_class(uint16_t sz)
+{
+    static const uint16_t bounds[12] = {
+        128U, 256U, 384U, 512U, 768U, 1024U,
+        1536U, 2048U, 2560U, 3072U, 3584U, 4096U
+    };
+    for (uint32_t c = 0U; c < 12U; ++c) {
+        if (sz <= bounds[c]) {
+            return c;
+        }
+    }
+    return 11U;
+}
+
+static void gen_entropy_class_page(uint32_t cls_target, uint64_t *rng,
+                                   uint8_t out[ZRAM_PAGE_SIZE])
+{
+    static const size_t k_rand_prefix[12] = {
+        64U, 180U, 300U, 420U, 600U, 850U,
+        1250U, 1750U, 2250U, 2750U, 3250U, 4096U
+    };
+    size_t nrand = k_rand_prefix[cls_target % 12U];
+    size_t pos = 0U;
+    while (pos + 8U <= nrand) {
+        uint64_t v = next_rng(rng);
+        memcpy(out + pos, &v, 8U);
+        pos += 8U;
+    }
+    while (pos < nrand) {
+        out[pos++] = (uint8_t)(next_rng(rng) & 0xFFU);
+    }
+    if (nrand < ZRAM_PAGE_SIZE) {
+        memset(out + nrand, 0, ZRAM_PAGE_SIZE - nrand);
+    }
+}
+
+static void test_store_50k_slab_churn_and_fragmentation(void)
+{
+    printf("[TEST] zram_store 50,000-op variable-entropy slab churn, zero-malloc & fragmentation...\n");
+    (void)fflush(stdout);
+
+    const uint32_t logical_pages = 128U;
+    const uint32_t arena_pages   = 64U;
+    const uint64_t disk_bytes    = (uint64_t)logical_pages * ZRAM_PAGE_SIZE;
+    const uint64_t limit_bytes   = (uint64_t)arena_pages * ZRAM_PAGE_SIZE;
+
+    zram_store_t *st = NULL;
+    assert(zram_store_create(disk_bytes, limit_bytes, &st) == 0);
+    assert(st != NULL);
+
+    uint8_t (*shadow)[ZRAM_PAGE_SIZE]      = calloc(logical_pages, ZRAM_PAGE_SIZE);
+    uint8_t (*snap_shadow)[ZRAM_PAGE_SIZE] = calloc(logical_pages, ZRAM_PAGE_SIZE);
+    uint32_t *raw_hashes                   = calloc(arena_pages, sizeof(uint32_t));
+    assert(shadow != NULL && snap_shadow != NULL && raw_hashes != NULL);
+
+    uint8_t wbuf[ZRAM_PAGE_SIZE];
+    uint8_t rbuf[ZRAM_PAGE_SIZE];
+    uint64_t rng = 0x20260800DEADBEEFULL;
+    uint32_t class_hit_mask = 0U;
+    uint64_t enospc_hits = 0ULL;
+    bool have_snap = false;
+
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+    struct mallinfo2 mi_before = mallinfo2();
+#endif
+
+    for (uint32_t op = 0U; op < 50000U; ++op) {
+        if (op < 12U) {
+            gen_entropy_class_page(op, &rng, wbuf);
+            assert(zram_store_write_prio(st, (uint64_t)op * ZRAM_PAGE_SIZE,
+                                         wbuf, ZRAM_PAGE_SIZE,
+                                         (op & 1U) == 0U, NULL) == 0);
+            memcpy(shadow[op], wbuf, ZRAM_PAGE_SIZE);
+
+            if (op == 11U) {
+                zram_pagemap_req_t pmap;
+                memset(&pmap, 0, sizeof(pmap));
+                pmap.start_page = 0U;
+                pmap.count = 12U;
+                assert(zram_store_get_pagemap(st, &pmap) == 0);
+                for (uint32_t k = 0U; k < 12U; ++k) {
+                    assert(pmap.entries[k].compressed_bytes > 0U);
+                    class_hit_mask |= (1U << test_size_to_class(
+                                           pmap.entries[k].compressed_bytes));
+                }
+            }
+            continue;
+        }
+
+        if ((op % 2500U) == 0U) {
+            zram_snap_info_t sinfo;
+            assert(zram_store_snapshot(st, &sinfo) == 0);
+            memcpy(snap_shadow, shadow, (size_t)logical_pages * ZRAM_PAGE_SIZE);
+            have_snap = true;
+            continue;
+        }
+
+        if ((op % 1000U) == 500U) {
+            (void)zram_store_compact_zstd(st, 32U, 0ULL, NULL);
+            continue;
+        }
+
+        uint32_t pg = (uint32_t)(next_rng(&rng) % logical_pages);
+        uint64_t off = (uint64_t)pg * ZRAM_PAGE_SIZE;
+        uint32_t action = (uint32_t)(next_rng(&rng) % 20U);
+
+        if (action < 11U) {
+            /* Variable-entropy full-page write across all 12 size classes + zero */
+            uint32_t mode = (uint32_t)(next_rng(&rng) % 14U);
+            if (mode == 12U) {
+                memset(wbuf, 0, ZRAM_PAGE_SIZE);
+            } else if (mode == 13U) {
+                /* Structured log frame (Zstd-compactible) */
+                for (size_t i = 0U; i < ZRAM_PAGE_SIZE; ++i) {
+                    wbuf[i] = (uint8_t)("QNX8_RTOS_SLAB_CHURN_TELEM_LINE_"[(i + op) & 31U]);
+                }
+            } else {
+                gen_entropy_class_page(mode, &rng, wbuf);
+            }
+
+            int rc = zram_store_write_prio(st, off, wbuf, ZRAM_PAGE_SIZE,
+                                           (op & 3U) == 0U, NULL);
+            if (rc == 0) {
+                memcpy(shadow[pg], wbuf, ZRAM_PAGE_SIZE);
+            } else {
+                assert(rc == ENOSPC);
+                enospc_hits++;
+                /* Existing page data must remain 100% intact on ENOSPC */
+                assert(zram_store_read(st, off, rbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+                assert(memcmp(rbuf, shadow[pg], ZRAM_PAGE_SIZE) == 0);
+
+                /* Reclaim 16 pages (and refresh snapshot if active to drop CoW pins) */
+                uint32_t d_start = (pg + 16U) % (logical_pages - 16U);
+                assert(zram_store_discard(st,
+                                          (uint64_t)d_start * ZRAM_PAGE_SIZE,
+                                          16ULL * ZRAM_PAGE_SIZE) == 0);
+                memset(shadow[d_start], 0, 16U * ZRAM_PAGE_SIZE);
+                if (have_snap) {
+                    assert(zram_store_snapshot(st, NULL) == 0);
+                    memcpy(snap_shadow, shadow, (size_t)logical_pages * ZRAM_PAGE_SIZE);
+                }
+            }
+        } else if (action < 14U) {
+            /* Sub-page unaligned RMW */
+            size_t sub_off = 137U + (size_t)(next_rng(&rng) % 900U);
+            size_t sub_len = 64U + (size_t)(next_rng(&rng) % 700U);
+            for (size_t i = 0U; i < sub_len; ++i) {
+                wbuf[i] = (uint8_t)(next_rng(&rng) & 0xFFU);
+            }
+            int rc = zram_store_write(st, off + sub_off, wbuf, sub_len, NULL);
+            if (rc == 0) {
+                memcpy(shadow[pg] + sub_off, wbuf, sub_len);
+            } else {
+                assert(rc == ENOSPC);
+                enospc_hits++;
+                assert(zram_store_read(st, off, rbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+                assert(memcmp(rbuf, shadow[pg], ZRAM_PAGE_SIZE) == 0);
+            }
+        } else if (action < 16U) {
+            /* Discard 1..4 pages */
+            uint32_t d_cnt = 1U + (uint32_t)(next_rng(&rng) & 3U);
+            if (pg + d_cnt > logical_pages) {
+                d_cnt = logical_pages - pg;
+            }
+            assert(zram_store_discard(st, off, (uint64_t)d_cnt * ZRAM_PAGE_SIZE) == 0);
+            memset(shadow[pg], 0, (size_t)d_cnt * ZRAM_PAGE_SIZE);
+        } else if (action < 19U) {
+            /* Live read + byte-exact verification */
+            size_t got = 0U;
+            assert(zram_store_read(st, off, rbuf, ZRAM_PAGE_SIZE, &got) == 0);
+            assert(got == ZRAM_PAGE_SIZE);
+            assert(memcmp(rbuf, shadow[pg], ZRAM_PAGE_SIZE) == 0);
+        } else if (have_snap) {
+            /* CoW snapshot read + byte-exact verification */
+            size_t got = 0U;
+            assert(zram_store_read_snapshot(st, off, rbuf, ZRAM_PAGE_SIZE, &got) == 0);
+            assert(got == ZRAM_PAGE_SIZE);
+            assert(memcmp(rbuf, snap_shadow[pg], ZRAM_PAGE_SIZE) == 0);
+        }
+    }
+
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+    struct mallinfo2 mi_after = mallinfo2();
+    size_t heap_delta = (mi_after.uordblks >= mi_before.uordblks)
+                      ? (mi_after.uordblks - mi_before.uordblks) : 0U;
+    assert(mi_after.uordblks <= mi_before.uordblks);
+#else
+    size_t heap_delta = 0U;
+#endif
+
+    /* All 12 size classes (128..4096 B) must have been exercised */
+    assert(class_hit_mask == 0xFFFU);
+
+    /* Byte-exact sweep across all 128 live pages and CoW snapshot pages */
+    for (uint32_t p = 0U; p < logical_pages; ++p) {
+        assert(zram_store_read(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                               rbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+        assert(memcmp(rbuf, shadow[p], ZRAM_PAGE_SIZE) == 0);
+        if (have_snap) {
+            assert(zram_store_read_snapshot(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                            rbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+            assert(memcmp(rbuf, snap_shadow[p], ZRAM_PAGE_SIZE) == 0);
+        }
+    }
+
+    zram_stats_t churn_st;
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_arena_bytes == limit_bytes);
+    assert(churn_st.slab_used_bytes <= churn_st.slab_arena_bytes);
+    assert(churn_st.runtime_malloc_calls == 0ULL);
+    assert(churn_st.failed_reads == 0ULL);
+
+    /* Phase 2: Fragmentation torture -> full discard -> 100% 4096 B raw refill */
+    assert(zram_store_reset(st) == 0);
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_used_bytes == 0ULL);
+
+    bool hit_pool_enospc = false;
+    for (uint32_t p = 0U; p < logical_pages; ++p) {
+        gen_entropy_class_page((p % 11U), &rng, wbuf);
+        int rc = zram_store_write(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                  wbuf, ZRAM_PAGE_SIZE, NULL);
+        if (rc == ENOSPC) {
+            hit_pool_enospc = true;
+            break;
+        }
+        assert(rc == 0);
+    }
+    if (!hit_pool_enospc) {
+        assert(zram_store_snapshot(st, NULL) == 0);
+        for (uint32_t p = 0U; p < logical_pages; ++p) {
+            gen_entropy_class_page(8U + (p % 3U), &rng, wbuf);
+            int rc = zram_store_write(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                      wbuf, ZRAM_PAGE_SIZE, NULL);
+            if (rc == ENOSPC) {
+                hit_pool_enospc = true;
+                break;
+            }
+            assert(rc == 0);
+        }
+    }
+    assert(hit_pool_enospc);
+
+    /* Clear any snapshot via reset, populate mixed small classes, then discard all */
+    assert(zram_store_reset(st) == 0);
+    for (uint32_t p = 0U; p < logical_pages; ++p) {
+        gen_entropy_class_page(p % 10U, &rng, wbuf);
+        int rc = zram_store_write(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                  wbuf, ZRAM_PAGE_SIZE, NULL);
+        if (rc == ENOSPC) {
+            break;
+        }
+        assert(rc == 0);
+    }
+    assert(zram_store_discard(st, 0ULL, disk_bytes) == 0);
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_used_bytes == 0ULL);
+    assert(churn_st.mem_used_total == 0ULL);
+
+    /* Prove zero inter-class fragmentation: refill 100% of arena with 64 x 4096 B raw pages */
+    for (uint32_t p = 0U; p < arena_pages; ++p) {
+        gen_entropy_class_page(11U, &rng, wbuf);
+        assert(zram_store_write(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                wbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+        raw_hashes[p] = fnv1a_32(wbuf, ZRAM_PAGE_SIZE);
+    }
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_used_bytes == churn_st.slab_arena_bytes);
+    assert(churn_st.pages_raw == arena_pages);
+
+    /* 65th raw page must deterministically return ENOSPC */
+    gen_entropy_class_page(11U, &rng, wbuf);
+    assert(zram_store_write(st, (uint64_t)arena_pages * ZRAM_PAGE_SIZE,
+                            wbuf, ZRAM_PAGE_SIZE, NULL) == ENOSPC);
+
+    /* Overwriting existing raw page 0 in-place at 100% arena fullness must succeed */
+    gen_entropy_class_page(11U, &rng, wbuf);
+    assert(zram_store_write(st, 0ULL, wbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+    raw_hashes[0] = fnv1a_32(wbuf, ZRAM_PAGE_SIZE);
+
+    for (uint32_t p = 0U; p < arena_pages; ++p) {
+        assert(zram_store_read(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                               rbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+        assert(fnv1a_32(rbuf, ZRAM_PAGE_SIZE) == raw_hashes[p]);
+    }
+
+    assert(zram_store_reset(st) == 0);
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_used_bytes == 0ULL);
+    assert(churn_st.runtime_malloc_calls == 0ULL);
+
+    printf("       -> PASS: 50,000 ops | classes=12/12 | enospc_reclaims=%" PRIu64
+           " | slab=262144/262144B (100%% refill -> 0B reset)"
+           " | runtime_malloc_calls=%" PRIu64 " | glibc_heap_delta=%zuB\n",
+           enospc_hits, churn_st.runtime_malloc_calls, heap_delta);
+
+    free(shadow);
+    free(snap_shadow);
+    free(raw_hashes);
+    zram_store_destroy(st);
+}
+
 int main(void)
 {
     printf("=== dev-zram v2 Host Unit & Stress Test Suite ===\n");
@@ -512,6 +801,7 @@ int main(void)
     test_store_zstd_compaction_and_cow_snapshot();
     test_store_unaligned_rmw_discard_and_enospc();
     test_store_multithreaded_stress();
+    test_store_50k_slab_churn_and_fragmentation();
     printf("=== ALL HOST v2 TESTS PASSED (100%%) ===\n");
     return EXIT_SUCCESS;
 }

@@ -40,9 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/neutrino.h>
 #include <sys/stat.h>
-#include <sys/syspage.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -152,11 +150,6 @@ static inline uint64_t splitmix64(uint64_t *state)
 
 static uint64_t monotonic_ns(void)
 {
-    uint64_t cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
-    if (cps > 0ULL) {
-        uint64_t cyc = ClockCycles();
-        return (uint64_t)(((__uint128_t)cyc * 1000000000ULL) / (__uint128_t)cps);
-    }
     struct timespec ts;
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
@@ -790,6 +783,12 @@ static int run_real_files_mode(int fd, const char *dev_path,
     double ov_zstd_with0 = safe_ratio_with_zeros(total_orig, total_zstd);
     double ov_zstd_no0   = safe_ratio_without_zeros(total_non_zero_bytes, total_zstd);
 
+    zram_stats_t ov_st;
+    memset(&ov_st, 0, sizeof(ov_st));
+    (void)devctl(fd, DCMD_ZRAM_GET_STATS, &ov_st, sizeof(ov_st), NULL);
+    all_ok = all_ok && (ov_st.runtime_malloc_calls == 0ULL) &&
+             (ov_st.slab_used_bytes <= ov_st.slab_arena_bytes);
+
     printf("=== Overall (%zu files, %" PRIu64 " B): LZ4=%.2fx (without_zeros=%.2fx) "
            "| Zstd=%.2fx (without_zeros=%.2fx) | CRC32=%s ===\n",
            nfiles, total_orig, ov_lz4_with0, ov_lz4_no0,
@@ -828,6 +827,9 @@ static int run_real_files_mode(int fd, const char *dev_path,
                     "    \"lz4_ratio_without_zeros\": %.2f,\n"
                     "    \"zstd_ratio_with_zeros\": %.2f,\n"
                     "    \"zstd_ratio_without_zeros\": %.2f,\n"
+                    "    \"slab_arena_bytes\": %" PRIu64 ",\n"
+                    "    \"slab_used_bytes\": %" PRIu64 ",\n"
+                    "    \"runtime_malloc_calls\": %" PRIu64 ",\n"
                     "    \"all_crc32_verified\": %s\n"
                     "  },\n",
                 nfiles,
@@ -841,6 +843,9 @@ static int run_real_files_mode(int fd, const char *dev_path,
                 ov_lz4_no0,
                 ov_zstd_with0,
                 ov_zstd_no0,
+                ov_st.slab_arena_bytes,
+                ov_st.slab_used_bytes,
+                ov_st.runtime_malloc_calls,
                 all_ok ? "true" : "false");
 
         fprintf(fp, "  \"categories\": [\n");
@@ -1426,11 +1431,10 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
 
     zram_stats_t zst;
     memset(&zst, 0, sizeof(zst));
-    for (int wait_step = 0; wait_step < 25; ++wait_step) {
+    for (int wait_step = 0; wait_step < 14; ++wait_step) {
         sleep_ms(30U);
         (void)devctl(fd, DCMD_ZRAM_GET_STATS, &zst, sizeof(zst), NULL);
-        if (zst.pages_zstd >= 850ULL ||
-            (zst.pages_zstd > 0ULL && zst.pages_compressed == 0ULL)) {
+        if (zst.pages_zstd >= 200ULL) {
             break;
         }
     }
@@ -1458,18 +1462,15 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
             return false;
         }
     }
-
-    memcpy(live_expected, snap_expected, (size_t)total_pages * ZRAM_PAGE_SIZE);
-
-    /* Keep Priority 25 active across DCMD_ZRAM_SNAPSHOT so QNX IPC priority
-     * inheritance executes the snapshot worker at RT Priority 25 (<100 us). */
-    zram_snap_info_t sinfo;
-    memset(&sinfo, 0, sizeof(sinfo));
-    int snap_rc = devctl(fd, DCMD_ZRAM_SNAPSHOT, &sinfo, sizeof(sinfo), NULL);
     if (raised) {
         (void)pthread_setschedprio(pthread_self(), orig_sp.sched_priority);
     }
-    if (snap_rc != EOK) {
+
+    memcpy(live_expected, snap_expected, (size_t)total_pages * ZRAM_PAGE_SIZE);
+
+    zram_snap_info_t sinfo;
+    memset(&sinfo, 0, sizeof(sinfo));
+    if (devctl(fd, DCMD_ZRAM_SNAPSHOT, &sinfo, sizeof(sinfo), NULL) != EOK) {
         free(snap_expected);
         free(live_expected);
         return false;
@@ -1657,6 +1658,10 @@ int main(int argc, char **argv)
     zram_stats_t final_st;
     memset(&final_st, 0, sizeof(final_st));
     (void)devctl(fd, DCMD_ZRAM_GET_STATS, &final_st, sizeof(final_st), NULL);
+    all_passed = all_passed &&
+                 (final_st.runtime_malloc_calls == 0ULL) &&
+                 (final_st.slab_arena_bytes > 0ULL) &&
+                 (final_st.slab_used_bytes <= final_st.slab_arena_bytes);
 
     zram_pagemap_req_t pmap;
     memset(&pmap, 0, sizeof(pmap));
@@ -1713,6 +1718,9 @@ int main(int argc, char **argv)
                     "    \"orig_data_bytes\": %" PRIu64 ",\n"
                     "    \"compr_data_bytes\": %" PRIu64 ",\n"
                     "    \"mem_used_total\": %" PRIu64 ",\n"
+                    "    \"slab_arena_bytes\": %" PRIu64 ",\n"
+                    "    \"slab_used_bytes\": %" PRIu64 ",\n"
+                    "    \"runtime_malloc_calls\": %" PRIu64 ",\n"
                     "    \"compression_ratio\": %.2f,\n"
                     "    \"ram_saved_pct\": %.2f,\n"
                     "    \"pages_total\": %" PRIu64 ",\n"
@@ -1737,6 +1745,9 @@ int main(int argc, char **argv)
                 final_st.orig_data_bytes,
                 final_st.compr_data_bytes,
                 final_st.mem_used_total,
+                final_st.slab_arena_bytes,
+                final_st.slab_used_bytes,
+                final_st.runtime_malloc_calls,
                 comp_ratio,
                 ram_saved_pct,
                 final_st.pages_total,

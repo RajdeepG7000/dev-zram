@@ -15,6 +15,8 @@ TARGET_PORT="${TARGET_PORT:-2222}"
 TARGET_USER="${TARGET_USER:-root}"
 CTRL_PORT="${CTRL_PORT:-5555}"
 COLLISION_THRESH="${COLLISION_THRESH:-18.0}"
+ZRAM_RUNMASK="${ZRAM_RUNMASK:-0x1}"
+RT_CORE="${RT_CORE:-1}"
 
 ARM_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARM_REPO_ROOT="$(cd "${ARM_SCRIPT_DIR}/../.." && pwd)"
@@ -94,19 +96,20 @@ for libname in libzstd.so.1 liblz4.so.1; do
   fi
 done
 
-# Start dev-zram if /dev/zram0 or /dev/zram0.snap is not already active
+# Start dev-zram pinned to housekeeping Core 0 if /dev/zram0 or /dev/zram0.snap is not already active
 if ! ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" "[ -e /dev/zram0 ] && [ -e /dev/zram0.snap ]" >/dev/null 2>&1; then
-  echo "=== Starting dev-zram on QNX 8.0 (/dev/zram0, 32M disk, 16M limit, --bg-zstd, --rt-prio-cutoff 15) ==="
+  echo "=== Starting dev-zram on QNX 8.0 (/dev/zram0, 32M disk, 16M limit, --bg-zstd, --rt-prio-cutoff 15, --runmask ${ZRAM_RUNMASK}) ==="
   scp "${SCP_OPTS[@]}" "${ARM_BUILD_DIR}/dev-zram" "${TARGET_USER}@${TARGET_HOST}:/tmp/dev-zram"
-  ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_ZRAM'
+  ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s -- "${ZRAM_RUNMASK}" <<'REMOTE_ZRAM'
 set -e
+ZRAM_RUNMASK="$1"
 export PATH="/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
 export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}"
 chmod +x /tmp/dev-zram
 slay -f dev-zram >/dev/null 2>&1 || true
 (
   trap '' HUP
-  /tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 \
+  /tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --runmask "${ZRAM_RUNMASK}" \
     </dev/null >/tmp/dev-zram-arm.log 2>&1 &
 )
 for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -122,11 +125,12 @@ REMOTE_ZRAM
   STARTED_DEV_ZRAM=1
 fi
 
-echo "=== Starting Priority-25 qnx-arm-rt-ctrl on QNX 8.0 (TCP :${CTRL_PORT}) ==="
-ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s -- "${CTRL_PORT}" "${COLLISION_THRESH}" <<'REMOTE_CTRL'
+echo "=== Starting Priority-25 qnx-arm-rt-ctrl on QNX 8.0 (TCP :${CTRL_PORT}, --rt-core ${RT_CORE}) ==="
+ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s -- "${CTRL_PORT}" "${COLLISION_THRESH}" "${RT_CORE}" <<'REMOTE_CTRL'
 set -e
 CTRL_PORT="$1"
 COLLISION_THRESH="$2"
+RT_CORE="$3"
 export PATH="/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
 export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}"
 chmod +x /tmp/qnx-arm-rt-ctrl
@@ -139,6 +143,7 @@ rm -f /tmp/qnx-arm-rt-ctrl.log
     --snap-device /dev/zram0.snap \
     --record-file /mnt/zram/episode.bin \
     --collision-thresh "${COLLISION_THRESH}" \
+    --rt-core "${RT_CORE}" \
     </dev/null >/tmp/qnx-arm-rt-ctrl.log 2>&1 &
 )
 for _ in 1 2 3 4 5 6 7 8 9 10; do

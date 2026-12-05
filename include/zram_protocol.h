@@ -1,6 +1,7 @@
 /*
  * zram_protocol.h - Public wire protocol, statistics, dual-tier Zstd/LZ4 page
- * states, CoW snapshots, and QNX 8.0 devctl() definitions for dev-zram v2.
+ * states, CoW snapshots, pre-allocated slab telemetry, and QNX 8.0 devctl()
+ * definitions for dev-zram.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -62,6 +63,10 @@ typedef struct zram_stats {
     uint64_t snapshot_active;
     uint64_t snapshot_latency_us;
     uint64_t snapshot_cow_faults;
+    /* RTOS pre-allocated size-class slab arena telemetry */
+    uint64_t slab_arena_bytes;
+    uint64_t slab_used_bytes;
+    uint64_t runtime_malloc_calls;
 } zram_stats_t;
 
 /* Byte-range descriptor for DCMD_ZRAM_DISCARD */

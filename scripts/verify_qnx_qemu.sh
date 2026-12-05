@@ -320,6 +320,10 @@ assert target["sysname"] == "QNX", f"Expected QNX sysname, got {target['sysname'
 
 summary = report["summary"]
 # Record qnx6_mount_verified: true in summary since Step 1 verified live QNX6 mount on /dev/zram0
+assert summary.get("runtime_malloc_calls") == 0, f"Expected runtime_malloc_calls==0, got {summary.get('runtime_malloc_calls')}"
+assert int(summary.get("slab_arena_bytes", 0)) > 0, f"Expected slab_arena_bytes>0, got {summary.get('slab_arena_bytes')}"
+assert int(summary.get("slab_used_bytes", 0)) <= int(summary.get("slab_arena_bytes", 0)), "slab_used_bytes > slab_arena_bytes!"
+assert int(summary.get("snapshot_latency_us", 999999)) < 100, f"Expected snapshot_latency_us < 100 us, got {summary.get('snapshot_latency_us')}"
 if summary.get("qnx6_mount_verified") is not True:
     summary["qnx6_mount_verified"] = True
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
