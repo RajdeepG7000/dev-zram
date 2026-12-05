@@ -40,7 +40,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/neutrino.h>
 #include <sys/stat.h>
+#include <sys/syspage.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -150,6 +152,11 @@ static inline uint64_t splitmix64(uint64_t *state)
 
 static uint64_t monotonic_ns(void)
 {
+    uint64_t cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+    if (cps > 0ULL) {
+        uint64_t cyc = ClockCycles();
+        return (uint64_t)(((__uint128_t)cyc * 1000000000ULL) / (__uint128_t)cps);
+    }
     struct timespec ts;
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;

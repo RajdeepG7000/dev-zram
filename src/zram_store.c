@@ -20,6 +20,8 @@
 #include "zram_lz4.h"
 
 #ifdef __QNX__
+#include <sys/neutrino.h>
+#include <sys/syspage.h>
 #include <zstd/zstd.h>
 #else
 #include <zstd.h>
@@ -95,6 +97,13 @@ struct zram_store {
 
 static uint64_t store_monotonic_ns(void)
 {
+#ifdef __QNX__
+    uint64_t cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+    if (cps > 0ULL) {
+        uint64_t cyc = ClockCycles();
+        return (uint64_t)(((__uint128_t)cyc * 1000000000ULL) / (__uint128_t)cps);
+    }
+#endif
     struct timespec ts;
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
