@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Stage dev-zram binaries, QNX SDP 8.0 compression libraries (liblz4.so.1,
-# libzstd.so.1), and QNX6 filesystem utilities (mkqnx6fs, devb-loopback,
-# io-blk.so, fs-qnx6.so, cam-disk.so) onto a running QNX OS 8.0 x86_64 QEMU VM
-# so interactive Codelab and manual SSH commands work out of the box.
+# Stage dev-zram binaries, on-target QNX unit tests (test-store-qnx), QNX SDP 8.0
+# compression libraries (liblz4.so.1, libzstd.so.1), and QNX6/RAM block drivers
+# (mkqnx6fs, devb-loopback, devb-ram, io-blk.so, fs-qnx6.so, cam-disk.so) onto a
+# running QNX OS 8.0 x86_64 QEMU VM.
 #
 # CRITICAL: Never name SSH variables QNX_HOST or script dir variables SCRIPT_DIR
 # because qnxsdp-env.sh overwrites both.
@@ -60,10 +60,13 @@ fi
 
 echo "=== Staging dev-zram binaries and QNX SDP 8.0 tools/libs into /tmp/qnx_stage ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; chmod -R u+w /tmp/qnx_stage 2>/dev/null || true; mkdir -p /tmp/qnx_stage/bin /tmp/qnx_stage/lib"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; rm -rf /tmp/qnx_stage 2>/dev/null || true; mkdir -p /tmp/qnx_stage/bin /tmp/qnx_stage/lib"
 
 STAGE_SYS_BINS=()
-for cand in "${QNX_X86_SYSROOT}/sbin/mkqnx6fs" "${QNX_X86_SYSROOT}/sbin/devb-loopback"; do
+for cand in \
+  "${QNX_X86_SYSROOT}/sbin/mkqnx6fs" \
+  "${QNX_X86_SYSROOT}/sbin/devb-loopback" \
+  "${QNX_X86_SYSROOT}/sbin/devb-ram"; do
   if [ -f "${cand}" ]; then
     STAGE_SYS_BINS+=("${cand}")
   fi
@@ -88,18 +91,20 @@ if [ "${#STAGE_LIBS[@]}" -gt 0 ]; then
 fi
 
 PROJECT_BINS=()
-for bin in dev-zram zramctl zram-bench hello-cow-snap qnx-arm-rt-ctrl; do
+for bin in dev-zram zramctl zram-bench hello-cow-snap qnx-arm-rt-ctrl test-store-qnx; do
   if [ -f "${BUILD_DIR}/${bin}" ]; then
     PROJECT_BINS+=("${BUILD_DIR}/${bin}")
   fi
 done
 scp "${SCP_OPTS[@]}" "${PROJECT_BINS[@]}" "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx_stage/bin/"
 
-ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_LINK'
+ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_LINK'
 set -e
+export PATH="/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
 chmod +x /tmp/qnx_stage/bin/* 2>/dev/null || true
-for b in dev-zram zramctl zram-bench hello-cow-snap qnx-arm-rt-ctrl; do
+for b in dev-zram zramctl zram-bench hello-cow-snap qnx-arm-rt-ctrl test-store-qnx; do
   if [ -f "/tmp/qnx_stage/bin/${b}" ]; then
+    rm -f "/tmp/${b}" 2>/dev/null || true
     ln -sf "/tmp/qnx_stage/bin/${b}" "/tmp/${b}"
   fi
 done

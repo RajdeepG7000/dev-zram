@@ -1545,13 +1545,414 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
     return snap_ok;
 }
 
+static void fill_raw_bench_page(const uint8_t *src_buf, size_t src_len,
+                                uint32_t page_idx, bool unique_pages,
+                                uint8_t out[ZRAM_PAGE_SIZE])
+{
+    if (src_buf != NULL && src_len > 0U) {
+        size_t cursor = ((size_t)page_idx * ZRAM_PAGE_SIZE) % src_len;
+        size_t filled = 0U;
+        while (filled < ZRAM_PAGE_SIZE) {
+            size_t avail = src_len - cursor;
+            size_t take = (ZRAM_PAGE_SIZE - filled < avail)
+                        ? (ZRAM_PAGE_SIZE - filled) : avail;
+            memcpy(out + filled, src_buf + cursor, take);
+            filled += take;
+            cursor = (cursor + take) % src_len;
+        }
+    } else {
+        generate_profile_page(2, page_idx, out);
+    }
+
+    if (unique_pages) {
+        uint32_t tail = 0U;
+        memcpy(&tail, out + (ZRAM_PAGE_SIZE - 4U), 4U);
+        tail ^= (page_idx * 0x9E3779B9U);
+        memcpy(out + (ZRAM_PAGE_SIZE - 4U), &tail, 4U);
+    }
+}
+
+static uint8_t *load_source_file_bytes(const char *path, size_t *out_len)
+{
+    *out_len = 0U;
+    if (path == NULL) {
+        return NULL;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        fprintf(stderr, "zram-bench: cannot open --file %s: %s\n",
+                path, strerror(errno));
+        return NULL;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) {
+        fprintf(stderr, "zram-bench: invalid or empty --file %s\n", path);
+        (void)close(fd);
+        return NULL;
+    }
+    size_t cap = (size_t)st.st_size;
+    if (cap > 64U * 1024U * 1024U) {
+        cap = 64U * 1024U * 1024U;
+    }
+    uint8_t *buf = malloc(cap);
+    if (buf == NULL) {
+        (void)close(fd);
+        return NULL;
+    }
+    size_t total = 0U;
+    while (total < cap) {
+        ssize_t r = read(fd, buf + total, cap - total);
+        if (r <= 0) {
+            break;
+        }
+        total += (size_t)r;
+    }
+    (void)close(fd);
+    if (total == 0U) {
+        free(buf);
+        return NULL;
+    }
+    *out_len = total;
+    return buf;
+}
+
+static void emit_json_dual(FILE *fp, const char *json_str)
+{
+    fputs(json_str, stdout);
+    (void)fflush(stdout);
+    if (fp != NULL) {
+        fputs(json_str, fp);
+        (void)fflush(fp);
+    }
+}
+
+/*
+ * Device-agnostic POSIX block/file baseline benchmark (--raw-bench <path>).
+ * Makes ZERO zram-specific devctl() calls so plain devb-ram (/dev/hd*, /mnt/ram)
+ * and compressed dev-zram (/dev/zram0, /mnt/zram) are measured identically.
+ */
+static int run_raw_bench_mode(const char *target_path,
+                              const char *source_file,
+                              bool fill_enospc,
+                              uint32_t size_mb,
+                              uint32_t max_mb,
+                              bool unique_pages,
+                              const char *out_json_path)
+{
+    size_t src_len = 0U;
+    uint8_t *src_buf = NULL;
+    if (source_file != NULL) {
+        src_buf = load_source_file_bytes(source_file, &src_len);
+        if (src_buf == NULL) {
+            return EXIT_FAILURE;
+        }
+    }
+
+    int fd = sopen(target_path, O_RDWR, SH_DENYNO);
+    if (fd < 0 && errno == ENOENT) {
+        fd = sopen(target_path, O_RDWR | O_CREAT, SH_DENYNO, 0660);
+    }
+    if (fd < 0) {
+        fprintf(stderr, "zram-bench: cannot open target %s: %s\n",
+                target_path, strerror(errno));
+        free(src_buf);
+        return EXIT_FAILURE;
+    }
+
+    uint32_t limit_mb = fill_enospc ? max_mb : size_mb;
+    if (limit_mb == 0U) {
+        limit_mb = fill_enospc ? 128U : 8U;
+    }
+    size_t max_pages = (size_t)limit_mb * (1024U * 1024U / ZRAM_PAGE_SIZE);
+
+    double *w_lat = calloc(max_pages, sizeof(double));
+    uint32_t *crcs = fill_enospc ? NULL : calloc(max_pages, sizeof(uint32_t));
+    double *r_lat  = fill_enospc ? NULL : calloc(max_pages, sizeof(double));
+
+    if (w_lat == NULL || (!fill_enospc && (crcs == NULL || r_lat == NULL))) {
+        fprintf(stderr, "zram-bench: out of host memory for benchmark arrays\n");
+        free(w_lat);
+        free(crcs);
+        free(r_lat);
+        free(src_buf);
+        (void)close(fd);
+        return EXIT_FAILURE;
+    }
+
+    uint8_t wpage[ZRAM_PAGE_SIZE];
+    uint8_t rpage[ZRAM_PAGE_SIZE];
+
+    if (!fill_enospc) {
+        uint64_t w_io_ns = 0ULL;
+        for (size_t p = 0U; p < max_pages; ++p) {
+            fill_raw_bench_page(src_buf, src_len, (uint32_t)p, unique_pages, wpage);
+            crcs[p] = crc32_compute(wpage, ZRAM_PAGE_SIZE);
+
+            off_t off = (off_t)p * (off_t)ZRAM_PAGE_SIZE;
+            uint64_t t0 = monotonic_ns();
+            ssize_t wr = pwrite(fd, wpage, ZRAM_PAGE_SIZE, off);
+            uint64_t t1 = monotonic_ns();
+            if (wr != (ssize_t)ZRAM_PAGE_SIZE) {
+                fprintf(stderr,
+                        "zram-bench: throughput pwrite failed at page=%zu on %s: %s\n",
+                        p, target_path, (wr < 0) ? strerror(errno) : "short write");
+                free(w_lat);
+                free(crcs);
+                free(r_lat);
+                free(src_buf);
+                (void)close(fd);
+                return EXIT_FAILURE;
+            }
+            uint64_t dt = (t1 >= t0) ? (t1 - t0) : 0ULL;
+            w_io_ns += dt;
+            w_lat[p] = (double)dt / 1000.0;
+        }
+
+        uint64_t r_io_ns = 0ULL;
+        bool crc_ok = true;
+        for (size_t p = 0U; p < max_pages; ++p) {
+            off_t off = (off_t)p * (off_t)ZRAM_PAGE_SIZE;
+            uint64_t t0 = monotonic_ns();
+            ssize_t rd = pread(fd, rpage, ZRAM_PAGE_SIZE, off);
+            uint64_t t1 = monotonic_ns();
+            if (rd != (ssize_t)ZRAM_PAGE_SIZE) {
+                fprintf(stderr,
+                        "zram-bench: throughput pread failed at page=%zu on %s: %s\n",
+                        p, target_path, (rd < 0) ? strerror(errno) : "short read");
+                crc_ok = false;
+                break;
+            }
+            uint64_t dt = (t1 >= t0) ? (t1 - t0) : 0ULL;
+            r_io_ns += dt;
+            r_lat[p] = (double)dt / 1000.0;
+            if (crc32_compute(rpage, ZRAM_PAGE_SIZE) != crcs[p]) {
+                crc_ok = false;
+                break;
+            }
+        }
+        (void)close(fd);
+
+        qsort(w_lat, max_pages, sizeof(double), cmp_double);
+        qsort(r_lat, max_pages, sizeof(double), cmp_double);
+
+        uint64_t total_bytes = (uint64_t)max_pages * ZRAM_PAGE_SIZE;
+        double mb = (double)total_bytes / (1024.0 * 1024.0);
+        double w_mbs = (w_io_ns > 0ULL) ? (mb / ((double)w_io_ns / 1e9)) : 0.0;
+        double r_mbs = (r_io_ns > 0ULL) ? (mb / ((double)r_io_ns / 1e9)) : 0.0;
+        double p50_w = percentile_sorted(w_lat, max_pages, 50.0);
+        double p99_w = percentile_sorted(w_lat, max_pages, 99.0);
+        double p50_r = percentile_sorted(r_lat, max_pages, 50.0);
+        double p99_r = percentile_sorted(r_lat, max_pages, 99.0);
+
+        FILE *ofp = NULL;
+        if (out_json_path != NULL) {
+            ofp = fopen(out_json_path, "w");
+            if (ofp == NULL) {
+                fprintf(stderr, "zram-bench: cannot write %s: %s\n",
+                        out_json_path, strerror(errno));
+                free(w_lat);
+                free(crcs);
+                free(r_lat);
+                free(src_buf);
+                return EXIT_FAILURE;
+            }
+        }
+
+        char jbuf[2048];
+        (void)snprintf(
+            jbuf, sizeof(jbuf),
+            "{\n"
+            "  \"schema_version\": \"%s\",\n"
+            "  \"environment_label\": \"%s\",\n"
+            "  \"target_path\": \"%s\",\n"
+            "  \"source_file\": \"%s\",\n"
+            "  \"mode\": \"throughput\",\n"
+            "  \"unique_pages\": %s,\n"
+            "  \"size_mb\": %" PRIu32 ",\n"
+            "  \"pages_written\": %zu,\n"
+            "  \"bytes_written\": %" PRIu64 ",\n"
+            "  \"bytes_read\": %" PRIu64 ",\n"
+            "  \"write_mb_s\": %.2f,\n"
+            "  \"read_mb_s\": %.2f,\n"
+            "  \"p50_write_us\": %.2f,\n"
+            "  \"p99_write_us\": %.2f,\n"
+            "  \"p50_read_us\": %.2f,\n"
+            "  \"p99_read_us\": %.2f,\n"
+            "  \"crc32_ok\": %s\n"
+            "}\n",
+            ZRAM_PROTOCOL_VERSION,
+            ENV_LABEL_QNX_QEMU,
+            target_path,
+            (source_file != NULL) ? source_file : "synthetic_qnx_slog2",
+            unique_pages ? "true" : "false",
+            limit_mb,
+            max_pages,
+            total_bytes,
+            total_bytes,
+            w_mbs,
+            r_mbs,
+            p50_w,
+            p99_w,
+            p50_r,
+            p99_r,
+            crc_ok ? "true" : "false");
+
+        emit_json_dual(ofp, jbuf);
+        if (ofp != NULL) {
+            (void)fclose(ofp);
+        }
+
+        free(w_lat);
+        free(crcs);
+        free(r_lat);
+        free(src_buf);
+        return crc_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    /* --fill-enospc mode */
+    uint64_t w_io_ns = 0ULL;
+    uint64_t logical_bytes_stored = 0ULL;
+    size_t pages_ok = 0U;
+    bool enospc_hit = false;
+    int stop_errno = 0;
+    const char *stop_reason = "MAX_MB_REACHED";
+
+    for (size_t p = 0U; p < max_pages; ++p) {
+        fill_raw_bench_page(src_buf, src_len, (uint32_t)p, unique_pages, wpage);
+        off_t off = (off_t)p * (off_t)ZRAM_PAGE_SIZE;
+
+        errno = 0;
+        uint64_t t0 = monotonic_ns();
+        ssize_t wr = pwrite(fd, wpage, ZRAM_PAGE_SIZE, off);
+        uint64_t t1 = monotonic_ns();
+
+        if (wr == (ssize_t)ZRAM_PAGE_SIZE) {
+            uint64_t dt = (t1 >= t0) ? (t1 - t0) : 0ULL;
+            w_io_ns += dt;
+            w_lat[pages_ok++] = (double)dt / 1000.0;
+            logical_bytes_stored += ZRAM_PAGE_SIZE;
+        } else if (wr > 0) {
+            uint64_t dt = (t1 >= t0) ? (t1 - t0) : 0ULL;
+            w_io_ns += dt;
+            w_lat[pages_ok++] = (double)dt / 1000.0;
+            logical_bytes_stored += (uint64_t)wr;
+            stop_errno = 0;
+            stop_reason = "SHORT_WRITE_EOF";
+            break;
+        } else if (wr == 0) {
+            stop_errno = 0;
+            stop_reason = "DEVICE_EOF";
+            break;
+        } else {
+            stop_errno = errno;
+            enospc_hit = (stop_errno == ENOSPC);
+            stop_reason = (stop_errno == ENOSPC) ? "ENOSPC" : strerror(stop_errno);
+            break;
+        }
+    }
+
+    /* Spot-check first, middle, and last full stored 4 KiB pages via IEEE CRC32 */
+    bool spot_crc_ok = (pages_ok > 0U);
+    if (pages_ok > 0U) {
+        size_t full_pages = (size_t)(logical_bytes_stored / ZRAM_PAGE_SIZE);
+        if (full_pages > 0U) {
+            size_t probes[3] = { 0U, full_pages / 2U, full_pages - 1U };
+            for (int k = 0; k < 3; ++k) {
+                size_t idx = probes[k];
+                fill_raw_bench_page(src_buf, src_len, (uint32_t)idx,
+                                    unique_pages, wpage);
+                off_t off = (off_t)idx * (off_t)ZRAM_PAGE_SIZE;
+                if (pread(fd, rpage, ZRAM_PAGE_SIZE, off) != (ssize_t)ZRAM_PAGE_SIZE ||
+                    crc32_compute(rpage, ZRAM_PAGE_SIZE) !=
+                    crc32_compute(wpage, ZRAM_PAGE_SIZE)) {
+                    spot_crc_ok = false;
+                    break;
+                }
+            }
+        }
+    }
+    (void)close(fd);
+
+    if (pages_ok > 0U) {
+        qsort(w_lat, pages_ok, sizeof(double), cmp_double);
+    }
+
+    double mib_stored = (double)logical_bytes_stored / (1024.0 * 1024.0);
+    double w_mbs = (w_io_ns > 0ULL) ? (mib_stored / ((double)w_io_ns / 1e9)) : 0.0;
+    double p50_w = percentile_sorted(w_lat, pages_ok, 50.0);
+    double p99_w = percentile_sorted(w_lat, pages_ok, 99.0);
+
+    FILE *ofp = NULL;
+    if (out_json_path != NULL) {
+        ofp = fopen(out_json_path, "w");
+        if (ofp == NULL) {
+            fprintf(stderr, "zram-bench: cannot write %s: %s\n",
+                    out_json_path, strerror(errno));
+            free(w_lat);
+            free(src_buf);
+            return EXIT_FAILURE;
+        }
+    }
+
+    char jbuf[2048];
+    (void)snprintf(
+        jbuf, sizeof(jbuf),
+        "{\n"
+        "  \"schema_version\": \"%s\",\n"
+        "  \"environment_label\": \"%s\",\n"
+        "  \"target_path\": \"%s\",\n"
+        "  \"source_file\": \"%s\",\n"
+        "  \"mode\": \"fill_enospc\",\n"
+        "  \"unique_pages\": %s,\n"
+        "  \"max_mb\": %" PRIu32 ",\n"
+        "  \"pages_stored\": %zu,\n"
+        "  \"logical_bytes_stored\": %" PRIu64 ",\n"
+        "  \"logical_mib_stored\": %.4f,\n"
+        "  \"enospc_hit\": %s,\n"
+        "  \"stop_errno\": %d,\n"
+        "  \"stop_reason\": \"%s\",\n"
+        "  \"write_mb_s\": %.2f,\n"
+        "  \"p50_write_us\": %.2f,\n"
+        "  \"p99_write_us\": %.2f,\n"
+        "  \"spot_crc32_ok\": %s\n"
+        "}\n",
+        ZRAM_PROTOCOL_VERSION,
+        ENV_LABEL_QNX_QEMU,
+        target_path,
+        (source_file != NULL) ? source_file : "synthetic_qnx_slog2",
+        unique_pages ? "true" : "false",
+        limit_mb,
+        pages_ok,
+        logical_bytes_stored,
+        mib_stored,
+        enospc_hit ? "true" : "false",
+        stop_errno,
+        stop_reason,
+        w_mbs,
+        p50_w,
+        p99_w,
+        spot_crc_ok ? "true" : "false");
+
+    emit_json_dual(ofp, jbuf);
+    if (ofp != NULL) {
+        (void)fclose(ofp);
+    }
+
+    free(w_lat);
+    free(src_buf);
+    return (logical_bytes_stored > 0ULL && spot_crc_ok)
+         ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 static void print_usage(const char *prog)
 {
     fprintf(stderr,
             "Usage:\n"
             "  %s [--device /dev/zram0] [--json /tmp/zram_bench_report.json]\n"
-            "  %s [--device /dev/zram0] --files <dir> [--json /tmp/real_data_report.json]\n",
-            prog, prog);
+            "  %s [--device /dev/zram0] --files <dir> [--json /tmp/real_data_report.json]\n"
+            "  %s --raw-bench <path> [--file <src>] [--size-mb <N>] [--unique-pages] [--output <json>]\n"
+            "  %s --raw-bench <path> [--file <src>] --fill-enospc [--max-mb <M>] [--output <json>]\n",
+            prog, prog, prog, prog);
 }
 
 int main(int argc, char **argv)
@@ -1559,17 +1960,31 @@ int main(int argc, char **argv)
     const char *dev_path = ZRAM_DEFAULT_DEVICE_PATH;
     const char *files_dir = NULL;
     const char *json_path = NULL;
+    const char *raw_bench_target = NULL;
+    const char *raw_source_file = NULL;
+    const char *output_path = NULL;
+    uint32_t raw_size_mb = 8U;
+    uint32_t raw_max_mb = 128U;
+    bool fill_enospc = false;
+    bool unique_pages = false;
 
     static const struct option long_opts[] = {
-        { "device", required_argument, NULL, 'd' },
-        { "files",  required_argument, NULL, 'f' },
-        { "json",   required_argument, NULL, 'j' },
-        { "help",   no_argument,       NULL, 'h' },
-        { NULL,     0,                 NULL,  0  }
+        { "device",       required_argument, NULL, 'd' },
+        { "files",        required_argument, NULL, 'f' },
+        { "json",         required_argument, NULL, 'j' },
+        { "output",       required_argument, NULL, 'o' },
+        { "raw-bench",    required_argument, NULL, 1000 },
+        { "file",         required_argument, NULL, 1001 },
+        { "size-mb",      required_argument, NULL, 1002 },
+        { "fill-enospc",  no_argument,       NULL, 1003 },
+        { "max-mb",       required_argument, NULL, 1004 },
+        { "unique-pages", no_argument,       NULL, 1005 },
+        { "help",         no_argument,       NULL, 'h' },
+        { NULL,           0,                 NULL,  0  }
     };
 
     int opt = 0;
-    while ((opt = getopt_long(argc, argv, "d:f:j:h", long_opts, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "d:f:j:o:h", long_opts, NULL)) != -1) {
         switch (opt) {
         case 'd':
             dev_path = optarg;
@@ -1579,6 +1994,41 @@ int main(int argc, char **argv)
             break;
         case 'j':
             json_path = optarg;
+            break;
+        case 'o':
+            output_path = optarg;
+            break;
+        case 1000:
+            raw_bench_target = optarg;
+            break;
+        case 1001:
+            raw_source_file = optarg;
+            break;
+        case 1002: {
+            char *end = NULL;
+            unsigned long v = strtoul(optarg, &end, 10);
+            if (end == optarg || *end != '\0' || v == 0UL || v > 4096UL) {
+                fprintf(stderr, "zram-bench: invalid --size-mb '%s'\n", optarg);
+                return EXIT_FAILURE;
+            }
+            raw_size_mb = (uint32_t)v;
+            break;
+        }
+        case 1003:
+            fill_enospc = true;
+            break;
+        case 1004: {
+            char *end = NULL;
+            unsigned long v = strtoul(optarg, &end, 10);
+            if (end == optarg || *end != '\0' || v == 0UL || v > 4096UL) {
+                fprintf(stderr, "zram-bench: invalid --max-mb '%s'\n", optarg);
+                return EXIT_FAILURE;
+            }
+            raw_max_mb = (uint32_t)v;
+            break;
+        }
+        case 1005:
+            unique_pages = true;
             break;
         case 'h':
             print_usage(argv[0]);
@@ -1590,6 +2040,13 @@ int main(int argc, char **argv)
     }
 
     crc32_init();
+
+    if (raw_bench_target != NULL) {
+        const char *out_p = (output_path != NULL) ? output_path : json_path;
+        return run_raw_bench_mode(raw_bench_target, raw_source_file,
+                                  fill_enospc, raw_size_mb, raw_max_mb,
+                                  unique_pages, out_p);
+    }
 
     char snap_path[272];
     (void)snprintf(snap_path, sizeof(snap_path), "%s.snap", dev_path);

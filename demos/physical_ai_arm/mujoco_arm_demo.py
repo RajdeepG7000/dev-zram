@@ -5,7 +5,7 @@ Renderer & Incident Replay Client for dev-zram v2 on QNX OS 8.0.
 
 Architecture (3-Thread QNX 8.0 Separation):
   - MuJoCo simulates an original 6-DOF articulated robot arm at 500 Hz physics
-    (dt = 0.002 s) with realistic optical BiSS-C joint encoder, tachometer, and
+    (dt = 0.002 s) with simulated Gaussian joint position, velocity, and
     contact-torque sensor noise (explicitly labeled `simulated_episode`), plus a
     grounded tabletop motorized linear-rail safety-test hazard pylon.
   - Exchanges state/torque frames with QNX 8.0 `qnx-arm-rt-ctrl` Thread 1
@@ -103,7 +103,7 @@ OBSTACLE_PARK_POS = PYLON_PARK_POS  # backwards-compatible alias
 PYLON_SLIDE_DURATION_S = 0.55
 PYLON_ARRIVE_LEAD_S = 0.12
 
-# Realistic simulated optical BiSS-C encoder / tachometer / torque sensor noise
+# Simulated Gaussian joint position / velocity / external-torque sensor noise
 POS_NOISE_STD_RAD = 0.0005
 VEL_NOISE_STD_RAD_S = 0.0025
 EXT_TORQUE_NOISE_STD_NM = 0.20
@@ -736,7 +736,7 @@ def _composite_hud_frame(
     draw.line([(lx, card_y0 + 116), (card_x1 - 14, card_y0 + 116)], fill=(148, 163, 184, 48), width=1)
     draw.text(
         (lx, card_y0 + 121),
-        "3-Thread Lock-Free SPSC  ·  0 Runtime malloc  ·  ISO-15066 Rig",
+        "3-Thread SPSC  ·  0 Runtime malloc  ·  QNX 8.0 QEMU+KVM",
         font=fonts["card_foot"],
         fill=(148, 163, 184, 215),
     )

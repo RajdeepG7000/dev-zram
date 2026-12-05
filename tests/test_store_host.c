@@ -1,6 +1,7 @@
 /*
- * test_store_host.c - Extensive Host Unit + Multi-Threaded Stress Suite
- * for zram_lz4 and zram_store v2 (LZ4, Zstd Compaction, <100us CoW Snapshots).
+ * test_store_host.c - Host & QNX 8.0 On-Target Unit + Multi-Threaded Stress Suite
+ * for zram_lz4 and zram_store v2 (LZ4, Zstd Compaction, <100us CoW Snapshots,
+ * 50,000-op Zero-Malloc Size-Class Slab Churn).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,7 +13,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
-#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+#if defined(__GLIBC__) && !defined(__QNX__) && !defined(__SANITIZE_ADDRESS__)
 #include <malloc.h>
 #endif
 #include <pthread.h>
@@ -467,14 +468,18 @@ static void test_store_multithreaded_stress(void)
 
     pthread_t tids[8];
     mt_arg_t args[8];
+    pthread_attr_t attr;
+    assert(pthread_attr_init(&attr) == 0);
+    (void)pthread_attr_setstacksize(&attr, 256U * 1024U);
 
     for (uint32_t t = 0; t < nthreads; ++t) {
         args[t].store = st;
         args[t].tid = t;
         args[t].base_page = t * pages_per_thread;
         args[t].num_pages = pages_per_thread;
-        assert(pthread_create(&tids[t], NULL, mt_stress_thread, &args[t]) == 0);
+        assert(pthread_create(&tids[t], &attr, mt_stress_thread, &args[t]) == 0);
     }
+    (void)pthread_attr_destroy(&attr);
 
     for (uint32_t t = 0; t < nthreads; ++t) {
         assert(pthread_join(tids[t], NULL) == 0);
@@ -553,7 +558,7 @@ static void test_store_50k_slab_churn_and_fragmentation(void)
     uint64_t enospc_hits = 0ULL;
     bool have_snap = false;
 
-#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+#if defined(__GLIBC__) && !defined(__QNX__) && !defined(__SANITIZE_ADDRESS__)
     struct mallinfo2 mi_before = mallinfo2();
 #endif
 
@@ -672,7 +677,7 @@ static void test_store_50k_slab_churn_and_fragmentation(void)
         }
     }
 
-#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+#if defined(__GLIBC__) && !defined(__QNX__) && !defined(__SANITIZE_ADDRESS__)
     struct mallinfo2 mi_after = mallinfo2();
     size_t heap_delta = (mi_after.uordblks >= mi_before.uordblks)
                       ? (mi_after.uordblks - mi_before.uordblks) : 0U;
@@ -830,13 +835,18 @@ static void test_store_50k_slab_churn_and_fragmentation(void)
 
 int main(void)
 {
-    printf("=== dev-zram v2 Host Unit & Stress Test Suite ===\n");
+#ifdef __QNX__
+    const char *target_tag = "QNX";
+#else
+    const char *target_tag = "Linux-host";
+#endif
+    printf("=== dev-zram v2 Unit & Stress Test Suite (target=%s) ===\n", target_tag);
     test_lz4_roundtrip_and_bounds();
     test_store_dedup_lz4_raw_and_pagemap();
     test_store_zstd_compaction_and_cow_snapshot();
     test_store_unaligned_rmw_discard_and_enospc();
     test_store_multithreaded_stress();
     test_store_50k_slab_churn_and_fragmentation();
-    printf("=== ALL HOST v2 TESTS PASSED (100%%) ===\n");
+    printf("=== ALL v2 TESTS PASSED (100%%, target=%s) ===\n", target_tag);
     return EXIT_SUCCESS;
 }

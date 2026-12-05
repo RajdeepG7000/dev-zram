@@ -12,6 +12,7 @@ HOST_LDFLAGS   := -pthread -llz4 -lzstd
 
 QCC            ?= qcc
 QNX_CFLAGS     := -O2 -Wall -Wextra -Werror -std=gnu11 -Iinclude -Isrc
+QNX_CODEC_LIBS := -llz4 -lzstd
 QNX_ZRAM_LIBS  := -llz4 -lzstd -lslog2
 QNX_X86_ARCH   := -Vgcc_ntox86_64
 QNX_ARM_ARCH   := -Vgcc_ntoaarch64le
@@ -24,8 +25,8 @@ HOST_BIN       := build/host/test_store_host
 QNX_X86_DIR    := build/x86_64
 QNX_ARM_DIR    := build/aarch64le
 
-QNX_X86_BINS   := $(QNX_X86_DIR)/dev-zram $(QNX_X86_DIR)/zramctl $(QNX_X86_DIR)/zram-bench $(QNX_X86_DIR)/hello-cow-snap
-QNX_ARM_BINS   := $(QNX_ARM_DIR)/dev-zram $(QNX_ARM_DIR)/zramctl $(QNX_ARM_DIR)/zram-bench $(QNX_ARM_DIR)/hello-cow-snap
+QNX_X86_BINS   := $(QNX_X86_DIR)/dev-zram $(QNX_X86_DIR)/zramctl $(QNX_X86_DIR)/zram-bench $(QNX_X86_DIR)/hello-cow-snap $(QNX_X86_DIR)/test-store-qnx
+QNX_ARM_BINS   := $(QNX_ARM_DIR)/dev-zram $(QNX_ARM_DIR)/zramctl $(QNX_ARM_DIR)/zram-bench $(QNX_ARM_DIR)/hello-cow-snap $(QNX_ARM_DIR)/test-store-qnx
 
 ifneq ($(wildcard src/qnx_arm_rt_ctrl.c),)
 QNX_X86_BINS   += $(QNX_X86_DIR)/qnx-arm-rt-ctrl
@@ -65,6 +66,10 @@ $(QNX_X86_DIR)/hello-cow-snap: examples/hello_cow_snap.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) examples/hello_cow_snap.c -o $@
 
+$(QNX_X86_DIR)/test-store-qnx: tests/test_store_host.c $(CORE_SRCS) $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) tests/test_store_host.c $(CORE_SRCS) -o $@ $(QNX_CODEC_LIBS)
+
 $(QNX_X86_DIR)/qnx-arm-rt-ctrl: src/qnx_arm_rt_ctrl.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) src/qnx_arm_rt_ctrl.c -o $@ -lsocket -lm
@@ -84,6 +89,10 @@ $(QNX_ARM_DIR)/zram-bench: src/zram_bench.c include/zram_protocol.h
 $(QNX_ARM_DIR)/hello-cow-snap: examples/hello_cow_snap.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) examples/hello_cow_snap.c -o $@
+
+$(QNX_ARM_DIR)/test-store-qnx: tests/test_store_host.c $(CORE_SRCS) $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) tests/test_store_host.c $(CORE_SRCS) -o $@ $(QNX_CODEC_LIBS)
 
 $(QNX_ARM_DIR)/qnx-arm-rt-ctrl: src/qnx_arm_rt_ctrl.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
