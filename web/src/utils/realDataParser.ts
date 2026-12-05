@@ -4,6 +4,9 @@ import type {
   RealDataCategoryEntry,
   RealDataFileEntry,
   RealDataOverall,
+  ParsedRtIsolationDataset,
+  RtIsolationAbReport,
+  RtIsolationCondition,
   ZramTargetInfo,
 } from '../types/zram.ts';
 
@@ -271,6 +274,9 @@ export function parseRealDataReport(
     ),
     all_crc32_verified: bool(ov, ['all_crc32_verified', 'all_verified'], true),
     lz4_cli_4k_ratio: nullableNum(ov, ['lz4_cli_4k_ratio']),
+    ...(ov.slab_arena_bytes !== undefined ? { slab_arena_bytes: Math.round(num(ov, ['slab_arena_bytes'])) } : {}),
+    ...(ov.slab_used_bytes !== undefined ? { slab_used_bytes: Math.round(num(ov, ['slab_used_bytes'])) } : {}),
+    ...(ov.runtime_malloc_calls !== undefined ? { runtime_malloc_calls: Math.round(num(ov, ['runtime_malloc_calls'])) } : {}),
   };
 
   const environment_label = str(
@@ -299,4 +305,89 @@ export function parseRealDataReport(
     sourceName,
     isPlaceholder,
   };
+}
+
+export function isRtIsolationReportJson(rawContent: string): boolean {
+  const trimmed = rawContent.trim();
+  if (!trimmed.startsWith('{')) return false;
+  try {
+    const obj: unknown = JSON.parse(trimmed);
+    if (!isRecord(obj)) return false;
+    return isRecord(obj.condition_a) && isRecord(obj.condition_b) && isRecord(obj.delta);
+  } catch {
+    return false;
+  }
+}
+
+export function parseRtIsolationReport(
+  rawContent: string,
+  sourceName = 'real_qnx8_rt_isolation_ab_report.json'
+): ParsedRtIsolationDataset {
+  const parsed: unknown = JSON.parse(rawContent.trim());
+  if (
+    !isRecord(parsed) ||
+    !isRecord(parsed.host_target_topology) ||
+    !isRecord(parsed.condition_a) ||
+    !isRecord(parsed.condition_b) ||
+    !isRecord(parsed.delta)
+  ) {
+    throw new Error('Invalid rt_isolation_ab_report.json structure.');
+  }
+
+  const parseCond = (c: UnknownRecord): RtIsolationCondition => {
+    const cs = isRecord(c.contention_stats) ? c.contention_stats : undefined;
+    return {
+      label: str(c, ['label'], 'condition'),
+      p50_jitter_us: num(c, ['p50_jitter_us']),
+      p99_jitter_us: num(c, ['p99_jitter_us']),
+      max_jitter_us: num(c, ['max_jitter_us']),
+      mean_jitter_us: num(c, ['mean_jitter_us']),
+      deadline_misses: Math.round(num(c, ['deadline_misses'])),
+      cycles: Math.round(num(c, ['cycles'], 2000)),
+      rt_core: Math.round(num(c, ['rt_core'], 1)),
+      mlockall_active: bool(c, ['mlockall_active'], true),
+      ...(cs
+        ? {
+            contention_stats: {
+              write_ops: Math.round(num(cs, ['write_ops'])),
+              read_ops: Math.round(num(cs, ['read_ops'])),
+              bg_compactions: Math.round(num(cs, ['bg_compactions'])),
+              snapshots_triggered: Math.round(num(cs, ['snapshots_triggered'])),
+              snapshot_latency_us: num(cs, ['snapshot_latency_us']),
+              snapshot_cow_faults: Math.round(num(cs, ['snapshot_cow_faults'])),
+              slab_arena_bytes: Math.round(num(cs, ['slab_arena_bytes'])),
+              slab_used_bytes: Math.round(num(cs, ['slab_used_bytes'])),
+              runtime_malloc_calls: Math.round(num(cs, ['runtime_malloc_calls'])),
+            },
+          }
+        : {}),
+    };
+  };
+
+  const topo = parsed.host_target_topology;
+  const d = parsed.delta;
+
+  const report: RtIsolationAbReport = {
+    measured_on: str(parsed, ['measured_on'], 'QNX 8.0 QEMU + KVM'),
+    host_target_topology: {
+      num_cpu: Math.round(num(topo, ['num_cpu'], 2)),
+      rt_core: Math.round(num(topo, ['rt_core'], 1)),
+      zram_runmask: str(topo, ['zram_runmask'], '0x1'),
+      mlockall_active: bool(topo, ['mlockall_active'], true),
+      period_us: Math.round(num(topo, ['period_us'], 2000)),
+      cycles: Math.round(num(topo, ['cycles'], 2000)),
+      rt_prio: Math.round(num(topo, ['rt_prio'], 25)),
+    },
+    condition_a: parseCond(parsed.condition_a),
+    condition_b: parseCond(parsed.condition_b),
+    delta: {
+      p50_delta_us: num(d, ['p50_delta_us']),
+      p99_delta_us: num(d, ['p99_delta_us']),
+      max_delta_us: num(d, ['max_delta_us']),
+      mean_delta_us: num(d, ['mean_delta_us']),
+      zero_deadline_misses_both: bool(d, ['zero_deadline_misses_both'], true),
+    },
+  };
+
+  return { report, sourceName };
 }

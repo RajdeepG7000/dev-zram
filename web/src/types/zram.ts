@@ -37,6 +37,9 @@ export interface ZramSummary {
   rt_fastpath_writes?: number;
   std_writes?: number;
   qnx6_mount_verified?: boolean;
+  slab_arena_bytes?: number;
+  slab_used_bytes?: number;
+  runtime_malloc_calls?: number;
 }
 
 export interface ZramWorkloadProfile {
@@ -95,6 +98,9 @@ export interface RealDataOverall {
   zstd_ratio_without_zeros: number;
   all_crc32_verified: boolean;
   lz4_cli_4k_ratio?: number | null;
+  slab_arena_bytes?: number;
+  slab_used_bytes?: number;
+  runtime_malloc_calls?: number;
 }
 
 export interface RealDataCategoryEntry {
@@ -231,4 +237,61 @@ export interface ParsedPhysicalAiDataset {
   report: PhysicalAiEpisodeReport;
   sourceName: string;
   isPlaceholder: boolean;
+}
+
+// Phase 2/3A: Freedom-From-Interference A/B RT Isolation Jitter Report
+export interface RtIsolationTopology {
+  num_cpu: number;
+  rt_core: number;
+  zram_runmask: string;
+  mlockall_active: boolean;
+  period_us: number;
+  cycles: number;
+  rt_prio: number;
+}
+
+export interface RtIsolationContentionStats {
+  write_ops: number;
+  read_ops: number;
+  bg_compactions: number;
+  snapshots_triggered: number;
+  snapshot_latency_us: number;
+  snapshot_cow_faults: number;
+  slab_arena_bytes: number;
+  slab_used_bytes: number;
+  runtime_malloc_calls: number;
+}
+
+export interface RtIsolationCondition {
+  label: string;
+  p50_jitter_us: number;
+  p99_jitter_us: number;
+  max_jitter_us: number;
+  mean_jitter_us: number;
+  deadline_misses: number;
+  cycles: number;
+  rt_core: number;
+  mlockall_active: boolean;
+  contention_stats?: RtIsolationContentionStats;
+}
+
+export interface RtIsolationDelta {
+  p50_delta_us: number;
+  p99_delta_us: number;
+  max_delta_us: number;
+  mean_delta_us: number;
+  zero_deadline_misses_both: boolean;
+}
+
+export interface RtIsolationAbReport {
+  measured_on: string;
+  host_target_topology: RtIsolationTopology;
+  condition_a: RtIsolationCondition;
+  condition_b: RtIsolationCondition;
+  delta: RtIsolationDelta;
+}
+
+export interface ParsedRtIsolationDataset {
+  report: RtIsolationAbReport;
+  sourceName: string;
 }

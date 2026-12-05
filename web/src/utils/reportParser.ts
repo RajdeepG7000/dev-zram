@@ -1,4 +1,4 @@
-export { isRealDataReportJson, parseRealDataReport } from './realDataParser.ts';
+export { isRealDataReportJson, isRtIsolationReportJson, parseRealDataReport, parseRtIsolationReport } from './realDataParser.ts';
 import type {
   PageState,
   ParsedPhysicalAiDataset,
@@ -260,6 +260,10 @@ function buildSummaryFromRecord(rec: UnknownRecord, topLevel?: UnknownRecord): Z
     (topLevel ? pickOptionalBoolean(topLevel, ['snapshot_verified']) : undefined);
   const rt_fastpath_writes = pickNumber(rec, ['rt_fastpath_writes', 'rt_writes']);
   const std_writes = pickNumber(rec, ['std_writes', 'normal_writes']);
+  const slab_arena_bytes = pickNumber(rec, ['slab_arena_bytes', 'arena_bytes']);
+  const slab_used_bytes = pickNumber(rec, ['slab_used_bytes']);
+  const runtime_malloc_calls = pickNumber(rec, ['runtime_malloc_calls', 'malloc_calls']);
+
   const qnx6_mount_verified =
     pickOptionalBoolean(rec, [
       'qnx6_mount_verified',
@@ -309,6 +313,11 @@ function buildSummaryFromRecord(rec: UnknownRecord, topLevel?: UnknownRecord): Z
       : {}),
     ...(std_writes !== undefined ? { std_writes: Math.round(std_writes) } : {}),
     ...(qnx6_mount_verified !== undefined ? { qnx6_mount_verified } : {}),
+    ...(slab_arena_bytes !== undefined ? { slab_arena_bytes: Math.round(slab_arena_bytes) } : {}),
+    ...(slab_used_bytes !== undefined ? { slab_used_bytes: Math.round(slab_used_bytes) } : {}),
+    ...(runtime_malloc_calls !== undefined
+      ? { runtime_malloc_calls: Math.round(runtime_malloc_calls) }
+      : {}),
   };
 }
 

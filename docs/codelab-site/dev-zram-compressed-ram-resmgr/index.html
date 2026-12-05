@@ -46,13 +46,13 @@
                                               |
                                               v
 +-----------------------------------------------------------------------------------------+
-|      User-Space Resource Manager: dev-zram (--threads 4 --bg-zstd --rt-prio-cutoff 15)  |
+|      User-Space Resource Manager: dev-zram (--threads 4 --bg-zstd --runmask 0x1)        |
 |  +---------------------------------------+   +---------------------------------------+  |
-|  | Tri-Node Resmgr Dispatch              |   | Dual-Tier + CoW 4 KiB Page Store      |  |
+|  | Tri-Node Resmgr Dispatch              |   | 12-Class Zero-Malloc Slab Page Store  |  |
 |  | - /dev/zram0 (io_sync, CAM_DEVINFO)   |--&gt;| - 16x PTHREAD_PRIO_INHERIT stripes    |  |
-|  | - /dev/zram0.snap (immutable CoW RO)  |   | - Zero-page dedup (0 B allocated)     |  |
-|  | - /dev/zram0.stats (live JSON stats)  |   | - System liblz4 + idle libzstd        |  |
-|  +---------------------------------------+   | - Refcounted CoW snapshot             |  |
+|  | - /dev/zram0.snap (immutable CoW RO)  |   | - Startup mmap arena (0 runtime alloc)|  |
+|  | - /dev/zram0.stats (live JSON stats)  |   | - Lock-dropped liblz4 + idle libzstd  |  |
+|  +---------------------------------------+   | - Lazy CoW snapshot (5-37 us)         |  |
 |                                              +---------------------------------------+  |
 +-----------------------------------------------------------------------------------------+
 </code></pre>
@@ -60,7 +60,7 @@
 <ul class="checklist">
 <li>How to register multiple POSIX device nodes (<code>/dev/zram0</code>, <code>/dev/zram0.snap</code>, <code>/dev/zram0.stats</code>) from a multi-threaded QNX 8.0 <code>thread_pool_t</code> Resource Manager.</li>
 <li>How to handle <code>_IO_XTYPE_OFFSET</code> (<code>struct _xtype_offset</code>) so concurrent <code>pread()</code> and <code>pwrite()</code> calls never race on <code>ocb->offset</code>.</li>
-<li>How to design a 4 KiB page-table store with 64-bit zero-page deduplication, QNX SDP 8.0 <code>liblz4</code> (<code><lz4/lz4.h></code>), background <code>libzstd</code> (<code><zstd/zstd.h></code>) compaction, <code>PTHREAD_PRIO_INHERIT</code> lock striping, and reference-counted Copy-on-Write (<code>CoW</code>) snapshots.</li>
+<li>How to design a zero-runtime-<code>malloc</code> 4 KiB page-table store backed by a startup <code>mmap()</code> 12-class slab arena (<code>128..4096 B</code>), stack-allocated <code>liblz4</code> (<code><lz4/lz4.h></code>), pre-warmed <code>libzstd</code> (<code><zstd/zstd.h></code>) contexts, 16 <code>PTHREAD_PRIO_INHERIT</code> lock stripes, <code>_NTO_TCTL_RUNMASK</code> core pinning, and Copy-on-Write (<code>CoW</code>) snapshots.</li>
 <li>How to satisfy <code>devb-loopback</code> and <code>io-blk.so</code> contracts (<code>IOFUNC_PC_SYNC_IO</code>, <code>io_sync</code>, <code>S_IFREG</code> geometry, <code>DCMD_CAM_DEVINFO</code>, <code>SH_DENYNO</code>) to mount a power-safe <strong><code>fs-qnx6.so</code></strong> filesystem at <code>/mnt/zram</code>.</li>
 <li>How to inspect Resource Manager IPC and custom <code>TraceEvent()</code> markers with <code>tracelogger</code> and <code>traceprinter</code>.</li>
 </ul>
@@ -184,14 +184,34 @@ for (size_t i = 0; i &lt; ZRAM_NUM_LOCK_STRIPES; ++i) {
 }
 pthread_mutexattr_destroy(&amp;mattr);
 </code></pre>
-<h2 is-upgraded>Page states and dual-tier compression</h2>
-<p>Each 4 KiB write passes through a deterministic classification pipeline:</p>
+<h2 is-upgraded>Zero-runtime-<code>malloc</code> 12-class slab arena and dual-tier compression</h2>
+<p>To eliminate <code>libc</code> heap lock contention and fragmentation at runtime, <code>zram_store_create()</code> pre-allocates a single contiguous <code>mmap(MAP_PRIVATE | MAP_ANON)</code> arena carved into 4 KiB backing pages serving <strong>12 fixed size classes</strong> (<code>128, 256, 384, 512, 768, 1024, 1536, 2048, 2560, 3072, 3584, 4096 B</code>) with an out-of-band <code>zram_blob_t</code> pool (<code>runtime_malloc_calls == 0</code>). When the last live slot on any 4 KiB backing page is freed (<code>used_slots == 0</code>), the page returns in O(1) to <code>free_page_head</code> so any size class can reuse it.</p>
+<p>Each full-page 4 KiB write runs compression <strong>outside</strong> the stripe mutex before locking for an O(1) slot swap:</p>
 <ol type="1">
-<li><strong>Zero-Page Deduplication (</strong><strong><code>ZRAM_PAGE_ZERO</code></strong><strong>):</strong> A 64-bit word scan checks whether all 4,096 bytes are zero. Zero pages allocate <strong>0 heap bytes</strong>.</li>
-<li><strong>System </strong><strong><code>liblz4</code></strong><strong> Fast Path (</strong><strong><code>ZRAM_PAGE_COMPRESSED</code></strong><strong>):</strong> Calls QNX SDP 8.0&#39;s native <code>LZ4_compress_default()</code> (<code><lz4/lz4.h></code>). If the compressed payload is <code>< 4032</code> bytes (<code>ZRAM_RAW_FALLBACK_BYTES</code>), an exact-fit reference-counted <code>zram_blob_t</code> is stored.</li>
-<li><strong>Raw Fallback (</strong><strong><code>ZRAM_PAGE_RAW</code></strong><strong>):</strong> Already-compressed media (such as JPEG images or H.264 video) or random streams that compress to <code>>= 4032</code> bytes are stored uncompressed (<code>4096 B</code>), avoiding framing expansion.</li>
-<li><strong>Idle </strong><strong><code>libzstd</code></strong><strong> Compaction (</strong><strong><code>ZRAM_PAGE_ZSTD</code></strong><strong>):</strong> When <code>--bg-zstd</code> is enabled, a Priority-8 background thread retains a reference to cold <code>ZRAM_PAGE_COMPRESSED</code> blobs, <strong>drops the stripe mutex</strong>, decompresses and re-compresses with <code>ZSTD_compress()</code> (<code><zstd/zstd.h></code>, level 3), and re-locks only to swap the pointer if Zstd saves <code>>= 64</code> bytes and no newer write replaced the slot.</li>
+<li><strong>Zero-Page Deduplication (</strong><strong><code>ZRAM_PAGE_ZERO</code></strong><strong>):</strong> A 64-bit word scan checks whether all 4,096 bytes are zero (<code>0</code> slab bytes consumed).</li>
+<li><strong>Stack </strong><strong><code>liblz4</code></strong><strong> Fast Path (</strong><strong><code>ZRAM_PAGE_COMPRESSED</code></strong><strong>):</strong> Calls <code>LZ4_compress_fast_extState()</code> using a stack-allocated <code>LZ4_stream_t</code> (<code><lz4/lz4.h></code>). Payloads <code>< 4032</code> bytes claim the smallest matching slab size class.</li>
+<li><strong>Raw Fallback (</strong><strong><code>ZRAM_PAGE_RAW</code></strong><strong>):</strong> Already-compressed media (PNG/JPEG, H.264) or high-entropy streams (<code>>= 4032</code> bytes) claim a <code>4096 B</code> slab slot with zero header expansion.</li>
+<li><strong>Idle </strong><strong><code>libzstd</code></strong><strong> Compaction (</strong><strong><code>ZRAM_PAGE_ZSTD</code></strong><strong>):</strong> Under <code>--bg-zstd</code>, a Priority-8 background thread uses pre-allocated <code>ZSTD_CCtx</code> / <code>ZSTD_DCtx</code> contexts (<code><zstd/zstd.h></code>, level 3) with the stripe lock dropped, swapping the slot only if Zstd saves <code>>= 64</code> bytes.</li>
 </ol>
+<p><em>(Note on </em></p>
+<p><em><code>16</code></em></p>
+<p><em> vs </em></p>
+<p><em><code>64</code></em></p>
+<p><em> stripes: On QNX 8.0, </em></p>
+<p><em><code>PTHREAD_PRIO_INHERIT</code></em></p>
+<p><em> mutexes trap into </em></p>
+<p><em><code>procnto</code></em></p>
+<p><em> via </em></p>
+<p><em><code>SyncMutexLock</code></em></p>
+<p><em>. Using </em></p>
+<p><em><code>16</code></em></p>
+<p><em> stripes stays </em></p>
+<p><em><code>4x</code></em></p>
+<p><em> our 4-thread pool while cutting device-wide CoW snapshot kernel traps </em></p>
+<p><em><code>4x</code></em></p>
+<p><em> compared to </em></p>
+<p><em><code>64</code></em></p>
+<p><em> stripes.)</em></p>
 <aside class="special"><p><strong>Scope of caller-priority awareness:</strong> On direct writes to <code>/dev/zram0</code>, <code>zram_io_write</code> reads <code>ctp->info.priority</code> (<code>>= --rt-prio-cutoff</code>, default <code>15</code>) to count real-time fast-path writes (<code>rt_fastpath_writes</code>). Note that writes routed through a mounted filesystem (<code>/mnt/zram</code>) arrive from <code>devb-loopback</code> / <code>io-blk.so</code> worker threads and carry the block driver&#39;s priority rather than the original application&#39;s priority.</p>
 </aside>
 <h2 is-upgraded>Lazy Copy-on-Write (<code>CoW</code>) snapshots</h2>
@@ -241,10 +261,11 @@ ls -lh build/x86_64/ build/aarch64le/
 <pre><code language="language-bash" class="language-bash">./scripts/start_qemu.sh
 ./scripts/verify_qnx_qemu.sh
 ./scripts/bench_real_data.sh
+./scripts/verify_rt_isolation.sh
 </code></pre>
-<p>You can also run the commands interactively over SSH (<code>ssh -p 2222 root@127.0.0.1</code>):</p>
+<p>You can also launch <code>dev-zram</code> pinned to housekeeping Core 0 (<code>--runmask 0x1</code> via <code>ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, ...)</code>) interactively over SSH (<code>ssh -p 2222 root@127.0.0.1</code>):</p>
 <pre><code language="language-sh" class="language-sh">export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
-/tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --trace &amp;
+/tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --runmask 0x1 --trace &amp;
 
 uname -a
 ls -la /dev/zram0*
@@ -264,20 +285,24 @@ $ ls -la /dev/zram0*
 
 $ pidin -p dev-zram
      pid tid name                         prio STATE          Blocked
-  925720   1 tmp/dev-zram                  10r SIGWAITINFO
-  925720   2 tmp/dev-zram                   8r CONDVAR        (0x3ee5e39ec8)
-  925720   3 tmp/dev-zram                  10r RECEIVE        1
-  925720   4 tmp/dev-zram                  10r RECEIVE        1
-  925720   5 tmp/dev-zram                  10r RECEIVE        1
-  925720   8 tmp/dev-zram                  10r RECEIVE        1
+  913431   1 tmp/dev-zram                  10r SIGWAITINFO
+  913431   2 tmp/dev-zram                   8r CONDVAR        (0x3e5c48cf18)
+  913431   3 tmp/dev-zram                  10r RECEIVE        1
+  913431   6 tmp/dev-zram                  10r RECEIVE        1
+  913431   7 tmp/dev-zram                  10r RECEIVE        1
+  913431   8 tmp/dev-zram                  10r RECEIVE        1
 
 $ zramctl snapshot /dev/zram0
-zramctl: CoW snapshot #2 ready at /dev/zram0.snap (referenced_pages=1256, latency=19 us)
+zramctl: CoW snapshot #2 ready at /dev/zram0.snap (referenced_pages=1256, latency=14 us)
+
+$ zramctl status /dev/zram0
+Slab Arena (mmap):  1.27 MiB (1335936 B) used / 16 MiB (16777216 B) (runtime_malloc_calls=0)
+Compression Ratio:  4.60x (RAM saved: 74.03%)
 </code></pre>
-<p>In <code>examples/real_qnx8_qemu/real_data_report.json</code> (<code>13</code> files, <code>11.38 MB</code>, measured on QNX 8.0 QEMU + KVM), <code>bench_real_data.sh</code> reports compression ratios both with and without zero pages alongside a 4 KB <code>lz4</code> CLI sanity check:</p>
+<p>In <code>examples/real_qnx8_qemu/real_data_report.json</code> (<code>13</code> files, <code>11.51 MB</code>, <code>runtime_malloc_calls = 0</code>, measured on QNX 8.0 QEMU + KVM), <code>bench_real_data.sh</code> reports compression ratios both with and without zero pages alongside a 4 KB <code>lz4</code> CLI sanity check (<code>1.82x</code> / <code>1.73x</code> <code>liblz4</code> vs <code>1.81x</code> CLI; <code>2.35x</code> / <code>2.23x</code> <code>libzstd</code>):</p>
 <ul>
-<li><strong>Real QNX </strong><strong><code>slog2info</code></strong><strong> logs</strong> (<code>QNX SDP 8.0 Runtime</code>): <code>4.81x</code> <code>liblz4</code> (<code>4.72x</code> 4 KB <code>lz4</code> CLI) -&gt; <strong><code>7.39x</code></strong> <code>libzstd</code> (0 zero pages)</li>
-<li><strong>Real QNX </strong><strong><code>tracelogger</code></strong><strong> / </strong><strong><code>traceprinter</code></strong><strong> traces</strong> (<code>QNX SDP 8.0 Runtime</code>): <code>2.72x</code> <code>liblz4</code> (<code>2.69x</code> CLI) -&gt; <strong><code>4.48x</code></strong> <code>libzstd</code> (0 zero pages)</li>
+<li><strong>Real QNX </strong><strong><code>slog2info</code></strong><strong> logs</strong> (<code>QNX SDP 8.0 Runtime</code>): <code>4.57x</code> <code>liblz4</code> (<code>4.50x</code> 4 KB <code>lz4</code> CLI) -&gt; <strong><code>6.86x</code></strong> <code>libzstd</code> (0 zero pages)</li>
+<li><strong>Real QNX </strong><strong><code>tracelogger</code></strong><strong> / </strong><strong><code>traceprinter</code></strong><strong> traces</strong> (<code>QNX SDP 8.0 Runtime</code>): <code>2.71x</code> <code>liblz4</code> (<code>2.68x</code> CLI) -&gt; <strong><code>4.45x</code></strong> <code>libzstd</code> (0 zero pages)</li>
 <li><strong>Real QNX ELF binaries &amp; </strong><strong><code>dumper</code></strong><strong> core dump</strong> (<code>QNX SDP 8.0</code>): <code>1.74x</code> with zeros / <code>1.47x</code> without zeros <code>liblz4</code> (<code>1.73x</code> CLI) -&gt; <strong><code>2.24x</code></strong><strong> / </strong><strong><code>1.88x</code></strong> <code>libzstd</code></li>
 <li><strong>Public CAN bus (</strong><strong><code>comma2k19</code></strong><strong> + </strong><strong><code>OpenDBC</code></strong><strong>, MIT) &amp; robotics (</strong><strong><code>LeRobot</code></strong><strong>, Apache-2.0)</strong>: <code>1.88x</code> &amp; <code>1.87x</code> <code>liblz4</code> -&gt; <strong><code>2.54x</code></strong><strong> &amp; </strong><strong><code>2.62x</code></strong> <code>libzstd</code> (0 zero pages)</li>
 <li><strong>Compressed camera PNG/JPEG control (</strong><strong><code>comma2k19</code></strong><strong>, MIT)</strong>: <strong><code>1.00x</code></strong> (<code>liblz4</code> &amp; <code>libzstd</code>, capped raw with zero expansion)</li>
@@ -332,9 +357,9 @@ t:0x1067d83916 CPU:00 PROCESS  :PROCTHREAD_NAME  pid:925720 tid:6 name:zram-work
       <google-codelab-step label="Optional Preview: Simulated Robot Flight Recorder" duration="2">
         <p><code>src/qnx_arm_rt_ctrl.c</code> and <code>demos/physical_ai_arm/</code> demonstrate how a real-time control process uses direct <code>/dev/zram0</code> writes and <code>DCMD_ZRAM_SNAPSHOT</code> as a flight recorder without performing blocking I/O on its real-time loop:</p>
 <ul>
-<li><strong>Thread 1 (Network Bridge, </strong><strong><code>SCHED_OTHER</code></strong><strong> Priority 10):</strong> Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (<code>100 Hz</code>).</li>
-<li><strong>Thread 2 (QNX Control Loop, </strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 25, </strong><strong><code>500 Hz</code></strong><strong>):</strong> Runs strictly inside QNX (<code>ClockPeriod(250 us)</code> + <code>clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)</code>), performs <strong>zero socket or file I/O</strong>, computes joint torques (or active-damping collision halt), and pushes 4 KiB frames into a lock-free in-memory SPSC ring buffer.</li>
-<li><strong>Thread 3 (Recorder, Priority 12):</strong> Drains the SPSC ring buffer into <code>/dev/zram0</code> and triggers <code>DCMD_ZRAM_SNAPSHOT</code> when a collision flag is raised so pre-collision frames can be replayed from <code>/dev/zram0.snap</code>.</li>
+<li><strong>Thread 1 (Network Bridge, </strong><strong><code>SCHED_OTHER</code></strong><strong> Priority 10, Core 0):</strong> Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (<code>100 Hz</code>).</li>
+<li><strong>Thread 2 (Wired QNX Control Loop, </strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 25, </strong><strong><code>500 Hz</code></strong><strong>, </strong><strong><code>--rt-core 1</code></strong><strong>):</strong> Wires memory with <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code> + stack/buffer prefaulting, pins to Core 1 via <code>ThreadCtl(_NTO_TCTL_RUNMASK, ...)</code>, performs <strong>zero socket or file I/O</strong>, and pushes 4 KiB frames into a lock-free SPSC ring buffer (<code>0</code> missed deadlines in both idle Condition A <code>p50=48.18 us</code> and heavy Core-0 contention Condition B <code>p50=101.12 us</code> in <code>rt_isolation_ab_report.json</code>, measured on QNX 8.0 QEMU + KVM).</li>
+<li><strong>Thread 3 (Recorder, Priority 12, Core 0):</strong> Drains the SPSC ring buffer into <code>/dev/zram0</code> (<code>--runmask 0x1</code>) and triggers <code>DCMD_ZRAM_SNAPSHOT</code> (<code>37.0 us</code>) on collision so <code>1,500</code> pre-collision frames replay byte-exact from <code>/dev/zram0.snap</code>.</li>
 </ul>
 <pre><code language="language-bash" class="language-bash">./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify
 </code></pre>

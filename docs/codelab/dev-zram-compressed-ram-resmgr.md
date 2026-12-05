@@ -36,13 +36,13 @@ On QNX OS 8.0, device drivers and storage layers run as isolated user-space proc
                                               |
                                               v
 +-----------------------------------------------------------------------------------------+
-|      User-Space Resource Manager: dev-zram (--threads 4 --bg-zstd --rt-prio-cutoff 15)  |
+|      User-Space Resource Manager: dev-zram (--threads 4 --bg-zstd --runmask 0x1)        |
 |  +---------------------------------------+   +---------------------------------------+  |
-|  | Tri-Node Resmgr Dispatch              |   | Dual-Tier + CoW 4 KiB Page Store      |  |
+|  | Tri-Node Resmgr Dispatch              |   | 12-Class Zero-Malloc Slab Page Store  |  |
 |  | - /dev/zram0 (io_sync, CAM_DEVINFO)   |-->| - 16x PTHREAD_PRIO_INHERIT stripes    |  |
-|  | - /dev/zram0.snap (immutable CoW RO)  |   | - Zero-page dedup (0 B allocated)     |  |
-|  | - /dev/zram0.stats (live JSON stats)  |   | - System liblz4 + idle libzstd        |  |
-|  +---------------------------------------+   | - Refcounted CoW snapshot             |  |
+|  | - /dev/zram0.snap (immutable CoW RO)  |   | - Startup mmap arena (0 runtime alloc)|  |
+|  | - /dev/zram0.stats (live JSON stats)  |   | - Lock-dropped liblz4 + idle libzstd  |  |
+|  +---------------------------------------+   | - Lazy CoW snapshot (5-37 us)         |  |
 |                                              +---------------------------------------+  |
 +-----------------------------------------------------------------------------------------+
 ```
@@ -51,7 +51,7 @@ On QNX OS 8.0, device drivers and storage layers run as isolated user-space proc
 
 - How to register multiple POSIX device nodes (`/dev/zram0`, `/dev/zram0.snap`, `/dev/zram0.stats`) from a multi-threaded QNX 8.0 `thread_pool_t` Resource Manager.
 - How to handle `_IO_XTYPE_OFFSET` (`struct _xtype_offset`) so concurrent `pread()` and `pwrite()` calls never race on `ocb->offset`.
-- How to design a 4 KiB page-table store with 64-bit zero-page deduplication, QNX SDP 8.0 `liblz4` (`<lz4/lz4.h>`), background `libzstd` (`<zstd/zstd.h>`) compaction, `PTHREAD_PRIO_INHERIT` lock striping, and reference-counted Copy-on-Write (`CoW`) snapshots.
+- How to design a zero-runtime-`malloc` 4 KiB page-table store backed by a startup `mmap()` 12-class slab arena (`128..4096 B`), stack-allocated `liblz4` (`<lz4/lz4.h>`), pre-warmed `libzstd` (`<zstd/zstd.h>`) contexts, 16 `PTHREAD_PRIO_INHERIT` lock stripes, `_NTO_TCTL_RUNMASK` core pinning, and Copy-on-Write (`CoW`) snapshots.
 - How to satisfy `devb-loopback` and `io-blk.so` contracts (`IOFUNC_PC_SYNC_IO`, `io_sync`, `S_IFREG` geometry, `DCMD_CAM_DEVINFO`, `SH_DENYNO`) to mount a power-safe **`fs-qnx6.so`** filesystem at `/mnt/zram`.
 - How to inspect Resource Manager IPC and custom `TraceEvent()` markers with `tracelogger` and `traceprinter`.
 
@@ -188,14 +188,18 @@ for (size_t i = 0; i < ZRAM_NUM_LOCK_STRIPES; ++i) {
 pthread_mutexattr_destroy(&mattr);
 ```
 
-### Page states and dual-tier compression
+### Zero-runtime-`malloc` 12-class slab arena and dual-tier compression
 
-Each 4 KiB write passes through a deterministic classification pipeline:
+To eliminate `libc` heap lock contention and fragmentation at runtime, `zram_store_create()` pre-allocates a single contiguous `mmap(MAP_PRIVATE | MAP_ANON)` arena carved into 4 KiB backing pages serving **12 fixed size classes** (`128, 256, 384, 512, 768, 1024, 1536, 2048, 2560, 3072, 3584, 4096 B`) with an out-of-band `zram_blob_t` pool (`runtime_malloc_calls == 0`). When the last live slot on any 4 KiB backing page is freed (`used_slots == 0`), the page returns in O(1) to `free_page_head` so any size class can reuse it.
 
-1. **Zero-Page Deduplication (`ZRAM_PAGE_ZERO`):** A 64-bit word scan checks whether all 4,096 bytes are zero. Zero pages allocate **0 heap bytes**.
-2. **System `liblz4` Fast Path (`ZRAM_PAGE_COMPRESSED`):** Calls QNX SDP 8.0's native `LZ4_compress_default()` (`<lz4/lz4.h>`). If the compressed payload is `< 4032` bytes (`ZRAM_RAW_FALLBACK_BYTES`), an exact-fit reference-counted `zram_blob_t` is stored.
-3. **Raw Fallback (`ZRAM_PAGE_RAW`):** Already-compressed media (such as JPEG images or H.264 video) or random streams that compress to `>= 4032` bytes are stored uncompressed (`4096 B`), avoiding framing expansion.
-4. **Idle `libzstd` Compaction (`ZRAM_PAGE_ZSTD`):** When `--bg-zstd` is enabled, a Priority-8 background thread retains a reference to cold `ZRAM_PAGE_COMPRESSED` blobs, **drops the stripe mutex**, decompresses and re-compresses with `ZSTD_compress()` (`<zstd/zstd.h>`, level 3), and re-locks only to swap the pointer if Zstd saves `>= 64` bytes and no newer write replaced the slot.
+Each full-page 4 KiB write runs compression **outside** the stripe mutex before locking for an O(1) slot swap:
+
+1. **Zero-Page Deduplication (`ZRAM_PAGE_ZERO`):** A 64-bit word scan checks whether all 4,096 bytes are zero (`0` slab bytes consumed).
+2. **Stack `liblz4` Fast Path (`ZRAM_PAGE_COMPRESSED`):** Calls `LZ4_compress_fast_extState()` using a stack-allocated `LZ4_stream_t` (`<lz4/lz4.h>`). Payloads `< 4032` bytes claim the smallest matching slab size class.
+3. **Raw Fallback (`ZRAM_PAGE_RAW`):** Already-compressed media (PNG/JPEG, H.264) or high-entropy streams (`>= 4032` bytes) claim a `4096 B` slab slot with zero header expansion.
+4. **Idle `libzstd` Compaction (`ZRAM_PAGE_ZSTD`):** Under `--bg-zstd`, a Priority-8 background thread uses pre-allocated `ZSTD_CCtx` / `ZSTD_DCtx` contexts (`<zstd/zstd.h>`, level 3) with the stripe lock dropped, swapping the slot only if Zstd saves `>= 64` bytes.
+
+*(Note on `16` vs `64` stripes: On QNX 8.0, `PTHREAD_PRIO_INHERIT` mutexes trap into `procnto` via `SyncMutexLock`. Using `16` stripes stays `4x` our 4-thread pool while cutting device-wide CoW snapshot kernel traps `4x` compared to `64` stripes.)*
 
 > aside positive
 > **Scope of caller-priority awareness:** On direct writes to `/dev/zram0`, `zram_io_write` reads `ctp->info.priority` (`>= --rt-prio-cutoff`, default `15`) to count real-time fast-path writes (`rt_fastpath_writes`). Note that writes routed through a mounted filesystem (`/mnt/zram`) arrive from `devb-loopback` / `io-blk.so` worker threads and carry the block driver's priority rather than the original application's priority.
@@ -256,13 +260,14 @@ Boot the QNX 8.0 `x86_64` QEMU VM and run the automated verification and real-da
 ./scripts/start_qemu.sh
 ./scripts/verify_qnx_qemu.sh
 ./scripts/bench_real_data.sh
+./scripts/verify_rt_isolation.sh
 ```
 
-You can also run the commands interactively over SSH (`ssh -p 2222 root@127.0.0.1`):
+You can also launch `dev-zram` pinned to housekeeping Core 0 (`--runmask 0x1` via `ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, ...)`) interactively over SSH (`ssh -p 2222 root@127.0.0.1`):
 
 ```sh
 export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
-/tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --trace &
+/tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --runmask 0x1 --trace &
 
 uname -a
 ls -la /dev/zram0*
@@ -285,20 +290,24 @@ $ ls -la /dev/zram0*
 
 $ pidin -p dev-zram
      pid tid name                         prio STATE          Blocked
-  925720   1 tmp/dev-zram                  10r SIGWAITINFO
-  925720   2 tmp/dev-zram                   8r CONDVAR        (0x3ee5e39ec8)
-  925720   3 tmp/dev-zram                  10r RECEIVE        1
-  925720   4 tmp/dev-zram                  10r RECEIVE        1
-  925720   5 tmp/dev-zram                  10r RECEIVE        1
-  925720   8 tmp/dev-zram                  10r RECEIVE        1
+  913431   1 tmp/dev-zram                  10r SIGWAITINFO
+  913431   2 tmp/dev-zram                   8r CONDVAR        (0x3e5c48cf18)
+  913431   3 tmp/dev-zram                  10r RECEIVE        1
+  913431   6 tmp/dev-zram                  10r RECEIVE        1
+  913431   7 tmp/dev-zram                  10r RECEIVE        1
+  913431   8 tmp/dev-zram                  10r RECEIVE        1
 
 $ zramctl snapshot /dev/zram0
-zramctl: CoW snapshot #2 ready at /dev/zram0.snap (referenced_pages=1256, latency=19 us)
+zramctl: CoW snapshot #2 ready at /dev/zram0.snap (referenced_pages=1256, latency=14 us)
+
+$ zramctl status /dev/zram0
+Slab Arena (mmap):  1.27 MiB (1335936 B) used / 16 MiB (16777216 B) (runtime_malloc_calls=0)
+Compression Ratio:  4.60x (RAM saved: 74.03%)
 ```
 
-In `examples/real_qnx8_qemu/real_data_report.json` (`13` files, `11.38 MB`, measured on QNX 8.0 QEMU + KVM), `bench_real_data.sh` reports compression ratios both with and without zero pages alongside a 4 KB `lz4` CLI sanity check:
-- **Real QNX `slog2info` logs** (`QNX SDP 8.0 Runtime`): `4.81x` `liblz4` (`4.72x` 4 KB `lz4` CLI) -> **`7.39x`** `libzstd` (0 zero pages)
-- **Real QNX `tracelogger` / `traceprinter` traces** (`QNX SDP 8.0 Runtime`): `2.72x` `liblz4` (`2.69x` CLI) -> **`4.48x`** `libzstd` (0 zero pages)
+In `examples/real_qnx8_qemu/real_data_report.json` (`13` files, `11.51 MB`, `runtime_malloc_calls = 0`, measured on QNX 8.0 QEMU + KVM), `bench_real_data.sh` reports compression ratios both with and without zero pages alongside a 4 KB `lz4` CLI sanity check (`1.82x` / `1.73x` `liblz4` vs `1.81x` CLI; `2.35x` / `2.23x` `libzstd`):
+- **Real QNX `slog2info` logs** (`QNX SDP 8.0 Runtime`): `4.57x` `liblz4` (`4.50x` 4 KB `lz4` CLI) -> **`6.86x`** `libzstd` (0 zero pages)
+- **Real QNX `tracelogger` / `traceprinter` traces** (`QNX SDP 8.0 Runtime`): `2.71x` `liblz4` (`2.68x` CLI) -> **`4.45x`** `libzstd` (0 zero pages)
 - **Real QNX ELF binaries & `dumper` core dump** (`QNX SDP 8.0`): `1.74x` with zeros / `1.47x` without zeros `liblz4` (`1.73x` CLI) -> **`2.24x` / `1.88x`** `libzstd`
 - **Public CAN bus (`comma2k19` + `OpenDBC`, MIT) & robotics (`LeRobot`, Apache-2.0)**: `1.88x` & `1.87x` `liblz4` -> **`2.54x` & `2.62x`** `libzstd` (0 zero pages)
 - **Compressed camera PNG/JPEG control (`comma2k19`, MIT)**: **`1.00x`** (`liblz4` & `libzstd`, capped raw with zero expansion)
@@ -358,9 +367,9 @@ Duration: 2:00
 
 `src/qnx_arm_rt_ctrl.c` and `demos/physical_ai_arm/` demonstrate how a real-time control process uses direct `/dev/zram0` writes and `DCMD_ZRAM_SNAPSHOT` as a flight recorder without performing blocking I/O on its real-time loop:
 
-- **Thread 1 (Network Bridge, `SCHED_OTHER` Priority 10):** Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (`100 Hz`).
-- **Thread 2 (QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`):** Runs strictly inside QNX (`ClockPeriod(250 us)` + `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)`), performs **zero socket or file I/O**, computes joint torques (or active-damping collision halt), and pushes 4 KiB frames into a lock-free in-memory SPSC ring buffer.
-- **Thread 3 (Recorder, Priority 12):** Drains the SPSC ring buffer into `/dev/zram0` and triggers `DCMD_ZRAM_SNAPSHOT` when a collision flag is raised so pre-collision frames can be replayed from `/dev/zram0.snap`.
+- **Thread 1 (Network Bridge, `SCHED_OTHER` Priority 10, Core 0):** Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (`100 Hz`).
+- **Thread 2 (Wired QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`, `--rt-core 1`):** Wires memory with `mlockall(MCL_CURRENT | MCL_FUTURE)` + stack/buffer prefaulting, pins to Core 1 via `ThreadCtl(_NTO_TCTL_RUNMASK, ...)`, performs **zero socket or file I/O**, and pushes 4 KiB frames into a lock-free SPSC ring buffer (`0` missed deadlines in both idle Condition A `p50=48.18 us` and heavy Core-0 contention Condition B `p50=101.12 us` in `rt_isolation_ab_report.json`, measured on QNX 8.0 QEMU + KVM).
+- **Thread 3 (Recorder, Priority 12, Core 0):** Drains the SPSC ring buffer into `/dev/zram0` (`--runmask 0x1`) and triggers `DCMD_ZRAM_SNAPSHOT` (`37.0 us`) on collision so `1,500` pre-collision frames replay byte-exact from `/dev/zram0.snap`.
 
 ```bash
 ./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify

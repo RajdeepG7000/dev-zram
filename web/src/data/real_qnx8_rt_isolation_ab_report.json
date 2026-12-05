@@ -1,0 +1,52 @@
+{
+  "measured_on": "QNX 8.0 QEMU + KVM",
+  "host_target_topology": {
+    "num_cpu": 2,
+    "rt_core": 1,
+    "zram_runmask": "0x1",
+    "mlockall_active": true,
+    "period_us": 2000,
+    "cycles": 2000,
+    "rt_prio": 25
+  },
+  "condition_a": {
+    "label": "baseline_idle",
+    "p50_jitter_us": 48.18,
+    "p99_jitter_us": 358.42,
+    "max_jitter_us": 683.34,
+    "mean_jitter_us": 67.85,
+    "deadline_misses": 0,
+    "cycles": 2000,
+    "rt_core": 1,
+    "mlockall_active": true
+  },
+  "condition_b": {
+    "label": "heavy_zram_contention",
+    "p50_jitter_us": 101.12,
+    "p99_jitter_us": 1314.13,
+    "max_jitter_us": 1726.24,
+    "mean_jitter_us": 177.22,
+    "deadline_misses": 0,
+    "cycles": 2000,
+    "rt_core": 1,
+    "mlockall_active": true,
+    "contention_stats": {
+      "write_ops": 16083,
+      "read_ops": 0,
+      "bg_compactions": 9651,
+      "snapshots_triggered": 15,
+      "snapshot_latency_us": 35,
+      "snapshot_cow_faults": 1181,
+      "slab_arena_bytes": 16777216,
+      "slab_used_bytes": 10585216,
+      "runtime_malloc_calls": 0
+    }
+  },
+  "delta": {
+    "p50_delta_us": 52.94,
+    "p99_delta_us": 955.71,
+    "max_delta_us": 1042.9,
+    "mean_delta_us": 109.37,
+    "zero_deadline_misses_both": true
+  }
+}

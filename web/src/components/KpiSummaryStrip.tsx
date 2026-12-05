@@ -36,7 +36,8 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
     summary.pages_zstd > 0 ||
     summary.bg_compactions !== undefined ||
     summary.snapshot_latency_us !== undefined ||
-    summary.qnx6_mount_verified !== undefined;
+    summary.qnx6_mount_verified !== undefined ||
+    summary.slab_arena_bytes !== undefined;
 
   return (
     <section aria-label="KPI Summary Strip" className="space-y-3">
@@ -223,7 +224,35 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
 
       {/* v2 Architecture Capabilities Strip: Dual-Tier Zstd + <100 us CoW Snapshot + Mounted QNX6 FS */}
       {hasV2Metrics && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          {/* Zero-Malloc Pre-Allocated Slab Arena */}
+          <div className="rounded-xl border border-sky-500/35 bg-sky-950/15 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Database className="w-4 h-4 text-sky-400 shrink-0" />
+              <div>
+                <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                  <span>Zero-Malloc Slab Arena</span>
+                  <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                    malloc={summary.runtime_malloc_calls ?? 0}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">
+                  12 classes (128..4096 B) · 50k churn 0 B heap delta
+                </div>
+              </div>
+            </div>
+            <div className="text-right font-mono shrink-0">
+              <div className="text-sm font-bold text-sky-300">
+                {summary.slab_used_bytes !== undefined && summary.slab_arena_bytes !== undefined
+                  ? `${formatBytes(summary.slab_used_bytes)} / ${formatBytes(summary.slab_arena_bytes, 0)}`
+                  : formatBytes(summary.mem_used_total)}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Pre-allocated mmap arena
+              </div>
+            </div>
+          </div>
+
           {/* Idle Zstd Compactor */}
           <div className="rounded-xl border border-violet-500/30 bg-violet-950/15 px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">

@@ -3,7 +3,7 @@
   "format": "html",
   "prefix": "https://storage.googleapis.com",
   "mainga": "UA-49880327-14",
-  "updated": "2026-12-05T06:12:12Z",
+  "updated": "2026-12-05T07:09:08Z",
   "id": "dev-zram-compressed-ram-resmgr",
   "duration": 45,
   "title": "Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0",

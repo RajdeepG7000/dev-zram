@@ -11,22 +11,27 @@ import {
 import bundledRealDataJson from './data/real_qnx8_real_data_report.json';
 import bundledReportJson from './data/real_qnx8_zram_report.json';
 import bundledPhysicalAiJson from './data/real_qnx8_physical_ai_report.json';
+import bundledRtIsolationJson from './data/real_qnx8_rt_isolation_ab_report.json';
 import {
   isPhysicalAiReportJson,
   isRealDataReportJson,
+  isRtIsolationReportJson,
   parsePhysicalAiReport,
   parseRealDataReport,
+  parseRtIsolationReport,
   parseZramInput,
 } from './utils/reportParser.ts';
 import type {
   ParsedPhysicalAiDataset,
   ParsedRealDataDataset,
+  ParsedRtIsolationDataset,
   ParsedZramDataset,
 } from './types/zram.ts';
 import { KpiSummaryStrip } from './components/KpiSummaryStrip.tsx';
 import { RealDataBenchmarks } from './components/RealDataBenchmarks.tsx';
 import { PageTableHeatmap } from './components/PageTableHeatmap.tsx';
 import { PhysicalAiReplayPanel } from './components/PhysicalAiReplayPanel.tsx';
+import { RtIsolationComparison } from './components/RtIsolationComparison.tsx';
 import { WorkloadProfileComparison } from './components/WorkloadProfileComparison.tsx';
 import { EcuMemoryCalculator } from './components/EcuMemoryCalculator.tsx';
 import { ReportDropLoader } from './components/ReportDropLoader.tsx';
@@ -52,11 +57,20 @@ export const App: React.FC = () => {
 
   const [customRealData, setCustomRealData] = useState<ParsedRealDataDataset | null>(null);
   const [customDataset, setCustomDataset] = useState<ParsedZramDataset | null>(null);
+  const defaultRtIsolation = useMemo<ParsedRtIsolationDataset>(() => {
+    return parseRtIsolationReport(
+      JSON.stringify(bundledRtIsolationJson),
+      'real_qnx8_rt_isolation_ab_report.json'
+    );
+  }, []);
+
   const [customPhysicalAi, setCustomPhysicalAi] = useState<ParsedPhysicalAiDataset | null>(null);
+  const [customRtIsolation, setCustomRtIsolation] = useState<ParsedRtIsolationDataset | null>(null);
 
   const activeRealData = customRealData ?? defaultRealData;
   const activeDataset = customDataset ?? defaultDataset;
   const activePhysicalAi = customPhysicalAi ?? defaultPhysicalAi;
+  const activeRtIsolation = customRtIsolation ?? defaultRtIsolation;
   const { report } = activeDataset;
 
   const anyPlaceholder =
@@ -65,6 +79,10 @@ export const App: React.FC = () => {
   const handleLoadRawText = (rawText: string, sourceName: string) => {
     if (isRealDataReportJson(rawText)) {
       setCustomRealData(parseRealDataReport(rawText, sourceName));
+      return;
+    }
+    if (isRtIsolationReportJson(rawText)) {
+      setCustomRtIsolation(parseRtIsolationReport(rawText, sourceName));
       return;
     }
     if (isPhysicalAiReportJson(rawText)) {
@@ -78,6 +96,7 @@ export const App: React.FC = () => {
     setCustomRealData(null);
     setCustomDataset(null);
     setCustomPhysicalAi(null);
+    setCustomRtIsolation(null);
   };
 
   return (
@@ -171,6 +190,9 @@ export const App: React.FC = () => {
         {/* 2. KPI Summary Strip (Direct /dev/zram0 Clients, CoW Snapshot, QNX6 Mount) */}
         <KpiSummaryStrip summary={report.summary} />
 
+        {/* 2B. Freedom-From-Interference A/B RT Isolation Jitter Comparison */}
+        <RtIsolationComparison dataset={activeRtIsolation} />
+
         {/* 3. Interactive 4 KiB Page-Table Heatmap Grid (Zero / LZ4 / Zstd / Raw / Free) */}
         <PageTableHeatmap
           pages={report.page_map_sample}
@@ -193,7 +215,7 @@ export const App: React.FC = () => {
         <ReportDropLoader
           activeDataset={activeDataset}
           isCustomLoaded={
-            customRealData !== null || customDataset !== null || customPhysicalAi !== null
+            customRealData !== null || customDataset !== null || customPhysicalAi !== null || customRtIsolation !== null
           }
           onLoadRawText={handleLoadRawText}
           onResetToBundled={handleResetAll}
