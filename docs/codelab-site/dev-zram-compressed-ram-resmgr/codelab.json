@@ -1,0 +1,25 @@
+{
+  "environment": "web",
+  "format": "html",
+  "prefix": "https://storage.googleapis.com",
+  "mainga": "UA-49880327-14",
+  "updated": "2026-12-05T06:12:12Z",
+  "id": "dev-zram-compressed-ram-resmgr",
+  "duration": 45,
+  "title": "Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0",
+  "authors": "dev-zram contributors",
+  "summary": "Build, cross-compile, mount, and trace a multi-threaded compressed RAM block/storage resource manager on QNX OS 8.0 using liblz4, background libzstd compaction, Copy-on-Write snapshots, and fs-qnx6.",
+  "source": "docs/codelab/dev-zram-compressed-ram-resmgr.md",
+  "theme": "",
+  "status": [
+    "published"
+  ],
+  "category": [
+    "storage\u0026hardware"
+  ],
+  "tags": [
+    "intermediate"
+  ],
+  "feedback": "https://github.com/YOUR_GITHUB_USERNAME/dev-zram/issues",
+  "url": "dev-zram-compressed-ram-resmgr"
+}

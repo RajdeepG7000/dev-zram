@@ -201,10 +201,10 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
           <div className="flex flex-wrap items-center gap-2">
             <Zap className="w-4 h-4 text-violet-400" />
             <h2 className="text-base font-semibold text-slate-100">
-              Physical AI 6-Axis Robot Arm · Incident Snapshot &amp; Trajectory Replay
+              Physical AI 6-Axis Arm · Incident Snapshot &amp; Trajectory Replay
             </h2>
             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/35">
-              {target.control_hz} Hz Priority-25 RT Loop
+              QNX-Internal {report.qnx_rt_control_hz ?? target.qnx_rt_control_hz ?? target.control_hz} Hz RT Loop · ~{report.plant_exchange_hz ?? target.plant_exchange_hz ?? 100} Hz Sim Bridge
             </span>
             {isPlaceholder ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/45">
@@ -214,15 +214,12 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
             ) : (
               <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/45">
                 <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                LIVE QNX 8.0 + MUJOCO CAPTURE
+                SIMULATED MUJOCO EPISODE · QNX 8.0 QEMU + KVM
               </span>
             )}
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Zero-flash-wear flight recorder streaming into <code className="text-slate-200">{target.device}</code> with{' '}
-            <code className="text-cyan-300">&lt;1 ms</code> active-damping collision halt and{' '}
-            <code className="text-violet-300">&lt;100 µs</code> CoW snapshot freeze to{' '}
-            <code className="text-slate-200">{target.snapshot_device}</code>.
+            Zero-I/O Priority-25 QNX-internal 500 Hz RT loop pushing 4 KiB frames via lock-free SPSC ring buffer to a Priority-12 recorder writing <code className="text-slate-200">{target.device}</code> (direct open, 0 B flash), freezing <code className="text-slate-200">{target.snapshot_device}</code> via CoW snapshot. All timings measured on QNX 8.0 QEMU + KVM.
           </p>
         </div>
 
@@ -241,7 +238,7 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
       {/* Real-Time Flight Recorder KPI Strip (8 Metrics) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
         <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">Control Rate</div>
+          <div className="text-[11px] text-slate-400">QNX-Internal RT</div>
           <div className="mt-1 text-base font-bold font-mono text-slate-100">
             {target.control_hz} Hz
           </div>
@@ -251,7 +248,7 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">RT Loop Jitter</div>
+          <div className="text-[11px] text-slate-400">RT Jitter (QEMU+KVM)</div>
           <div className="mt-1 text-base font-bold font-mono text-cyan-300">
             {summary.p50_jitter_us.toFixed(1)} µs
           </div>
@@ -266,17 +263,17 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
             {summary.deadline_misses}
           </div>
           <div className="text-[10px] font-mono text-emerald-300/80">
-            2,000 µs budget OK
+            {summary.spsc_ring_drops !== undefined ? `2ms OK · ${summary.spsc_ring_drops} SPSC drops` : '2,000 µs budget OK'}
           </div>
         </div>
 
         <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-3">
-          <div className="text-[11px] text-slate-300">Collision Halt</div>
+          <div className="text-[11px] text-slate-300">QNX Detect→Halt</div>
           <div className="mt-1 text-base font-bold font-mono text-amber-300">
-            {summary.collision_halt_latency_us.toFixed(1)} µs
+            {summary.collision_halt_latency_us.toFixed(2)} µs
           </div>
           <div className="text-[10px] font-mono text-amber-200/80">
-            {summary.collision_halt_latency_us < 1000 ? '< 1 ms safety stop' : `at t=${summary.collision_time_s.toFixed(2)}s`}
+            'QNX-side detect→halt cmd'
           </div>
         </div>
 
@@ -294,7 +291,7 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">Episode Ratio</div>
+          <div className="text-[11px] text-slate-400">Sim Episode Ratio</div>
           <div className="mt-1 text-base font-bold font-mono text-cyan-300">
             {summary.compression_ratio.toFixed(2)}x
           </div>

@@ -6,6 +6,7 @@ export interface ZramTargetInfo {
   version: string;
   machine: string;
   device: string;
+  snapshot_device?: string;
 }
 
 export interface ZramSummary {
@@ -61,6 +62,7 @@ export interface ZramPageSample {
 
 export interface ZramBenchReport {
   schema_version: string;
+  environment_label?: string;
   target: ZramTargetInfo;
   summary: ZramSummary;
   profiles: ZramWorkloadProfile[];
@@ -78,6 +80,83 @@ export interface ParsedZramDataset {
   warnings: string[];
 }
 
+// Plan-Review Primary View: Real-Data Benchmarks (--files mode + 4 KB lz4 CLI sanity check)
+export interface RealDataOverall {
+  files_count: number;
+  total_orig_bytes: number;
+  total_non_zero_bytes: number;
+  total_zero_pages: number;
+  total_non_zero_pages: number;
+  total_lz4_bytes: number;
+  total_zstd_bytes: number;
+  lz4_ratio_with_zeros: number;
+  lz4_ratio_without_zeros: number;
+  zstd_ratio_with_zeros: number;
+  zstd_ratio_without_zeros: number;
+  all_crc32_verified: boolean;
+  lz4_cli_4k_ratio?: number | null;
+}
+
+export interface RealDataCategoryEntry {
+  category: string;
+  data_source: string;
+  license: string;
+  files_count: number;
+  orig_bytes: number;
+  non_zero_bytes: number;
+  zero_pages: number;
+  non_zero_pages: number;
+  lz4_bytes: number;
+  zstd_bytes: number;
+  lz4_ratio_with_zeros: number;
+  lz4_ratio_without_zeros: number;
+  zstd_ratio_with_zeros: number;
+  zstd_ratio_without_zeros: number;
+  lz4_cli_4k_ratio: number | null;
+}
+
+export interface RealDataFileEntry {
+  relpath: string;
+  category: string;
+  data_source: string;
+  license: string;
+  description: string;
+  orig_bytes: number;
+  non_zero_bytes: number;
+  zero_pages: number;
+  non_zero_pages: number;
+  lz4_stored_bytes: number;
+  zstd_stored_bytes: number;
+  pages_zstd: number;
+  ratio_with_zeros: number;
+  ratio_without_zeros: number;
+  zstd_ratio_with_zeros: number;
+  zstd_ratio_without_zeros: number;
+  lz4_cli_4k_ratio: number | null;
+  write_mbps: number;
+  read_mbps: number;
+  p50_write_us: number;
+  p99_write_us: number;
+  p50_read_us: number;
+  p99_read_us: number;
+  verified: boolean;
+}
+
+export interface RealDataBenchReport {
+  schema_version: string;
+  environment_label: string;
+  target: ZramTargetInfo;
+  overall: RealDataOverall;
+  categories: RealDataCategoryEntry[];
+  files: RealDataFileEntry[];
+}
+
+export interface ParsedRealDataDataset {
+  report: RealDataBenchReport;
+  sourceName: string;
+  isPlaceholder: boolean;
+}
+
 // Upgrade 3: Physical AI 6-Axis Robot Arm Flight Recorder & Snapshot Replay Schema
 export interface PhysicalAiTargetInfo {
   sysname: string;
@@ -86,6 +165,11 @@ export interface PhysicalAiTargetInfo {
   device: string;
   snapshot_device: string;
   control_hz: number;
+  qnx_rt_control_hz?: number;
+  plant_exchange_hz?: number;
+  data_source?: string;
+  environment_label?: string;
+  collision_halt_scope?: string;
 }
 
 export interface PhysicalAiSummary {
@@ -109,6 +193,8 @@ export interface PhysicalAiSummary {
   rt_fastpath_writes?: number;
   pages_zstd?: number;
   bg_compactions?: number;
+  spsc_ring_drops?: number;
+  sensor_noise_enabled?: boolean;
 }
 
 export interface PhysicalAiTrajectoryPoint {
@@ -130,6 +216,11 @@ export interface PhysicalAiReplayPoint {
 
 export interface PhysicalAiEpisodeReport {
   schema_version: string;
+  environment_label?: string;
+  data_source?: string;
+  qnx_rt_control_hz?: number;
+  plant_exchange_hz?: number;
+  collision_halt_scope?: string;
   target: PhysicalAiTargetInfo;
   summary: PhysicalAiSummary;
   trajectory_sample: PhysicalAiTrajectoryPoint[];

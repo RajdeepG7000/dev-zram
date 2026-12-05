@@ -1,17 +1,21 @@
-import type { ZramWorkloadProfile } from '../types/zram.ts';
+import type { RealDataBenchReport, ZramWorkloadProfile } from '../types/zram.ts';
 
-export interface WorkloadWeights {
-  zero_bss: number;
-  can_telemetry: number;
-  qnx_slog2: number;
-  robot_episode: number;
-  elf_binary: number;
-  random_entropy: number;
-}
+export type RealWorkloadKey =
+  | 'qnx_slog2'
+  | 'qnx_traces'
+  | 'qnx_binaries_cores'
+  | 'public_can_bus'
+  | 'robotics_telemetry'
+  | 'control_media';
+
+export type CompressionTier = 'lz4' | 'zstd';
+
+export type RealWorkloadWeights = Record<RealWorkloadKey, number>;
 
 export interface EcuSliceBreakdown {
-  name: keyof WorkloadWeights;
+  name: RealWorkloadKey;
   label: string;
+  sourceBadge: string;
   weightPct: number;
   logicalMb: number;
   physicalMb: number;
@@ -21,6 +25,7 @@ export interface EcuSliceBreakdown {
 
 export interface EcuSavingsResult {
   targetLogicalMb: number;
+  compressionTier: CompressionTier;
   physicalDramUsedMb: number;
   metadataOverheadMb: number;
   totalPhysicalFootprintMb: number;
@@ -30,96 +35,173 @@ export interface EcuSavingsResult {
   slices: EcuSliceBreakdown[];
 }
 
-const DEFAULT_FALLBACK_RATIOS: Record<keyof WorkloadWeights, { ratio: number; label: string }> = {
-  zero_bss: { ratio: 4096.0, label: 'Zero-Initialized BSS & Shared Memory' },
-  can_telemetry: { ratio: 2.73, label: 'Automotive CAN-FD Sensor Telemetry' },
-  qnx_slog2: { ratio: 5.05, label: 'QNX slog2 Structured System Logs' },
-  robot_episode: { ratio: 4.15, label: 'Physical AI 500Hz Episode' },
-  elf_binary: { ratio: 2.09, label: 'QNX ELF64 Binaries & Shared Objects' },
-  random_entropy: { ratio: 1.0, label: 'Encrypted / High-Entropy Buffers' },
-};
-
-const PROFILE_KEYS: (keyof WorkloadWeights)[] = [
-  'zero_bss',
-  'can_telemetry',
-  'qnx_slog2',
-  'robot_episode',
-  'elf_binary',
-  'random_entropy',
+const SLICE_DEFS: {
+  key: RealWorkloadKey;
+  label: string;
+  defaultSource: string;
+  categoryMatchers: string[];
+  fallbackLz4: number;
+  fallbackZstd: number;
+}[] = [
+  {
+    key: 'qnx_slog2',
+    label: 'QNX 8.0 slog2 System Logs',
+    defaultSource: 'Real QNX 8.0 VM',
+    categoryMatchers: ['slog2', 'log'],
+    fallbackLz4: 3.1,
+    fallbackZstd: 4.5,
+  },
+  {
+    key: 'qnx_traces',
+    label: 'QNX 8.0 Kernel Traces (.kev / text)',
+    defaultSource: 'Real QNX 8.0 VM',
+    categoryMatchers: ['trace', 'kev'],
+    fallbackLz4: 2.3,
+    fallbackZstd: 3.4,
+  },
+  {
+    key: 'qnx_binaries_cores',
+    label: 'QNX 8.0 ELF Binaries & Core Dumps',
+    defaultSource: 'Real QNX 8.0 VM',
+    categoryMatchers: ['binar', 'elf', 'core', 'dump'],
+    fallbackLz4: 1.75,
+    fallbackZstd: 2.35,
+  },
+  {
+    key: 'public_can_bus',
+    label: 'Automotive CAN Bus Logs (Public)',
+    defaultSource: 'Public Dataset',
+    categoryMatchers: ['can', 'comma', 'dbc', 'auto'],
+    fallbackLz4: 2.4,
+    fallbackZstd: 3.2,
+  },
+  {
+    key: 'robotics_telemetry',
+    label: 'Robot Arm Telemetry (LeRobot / MuJoCo)',
+    defaultSource: 'Public / Simulated',
+    categoryMatchers: ['robot', 'lerobot', 'episode', 'mujoco'],
+    fallbackLz4: 2.1,
+    fallbackZstd: 2.9,
+  },
+  {
+    key: 'control_media',
+    label: 'Compressed Camera Media (Control ~1x)',
+    defaultSource: 'Media Control ~1x',
+    categoryMatchers: ['media', 'control', 'jpeg', 'png', 'video'],
+    fallbackLz4: 1.0,
+    fallbackZstd: 1.0,
+  },
 ];
+
+function resolveRealRatioForSlice(
+  def: (typeof SLICE_DEFS)[number],
+  realData: RealDataBenchReport | undefined,
+  tier: CompressionTier,
+  includeZeros: boolean
+): { ratio: number; sourceBadge: string } {
+  if (!realData) {
+    return {
+      ratio: tier === 'zstd' ? def.fallbackZstd : def.fallbackLz4,
+      sourceBadge: def.defaultSource,
+    };
+  }
+
+  // Match real-data categories first, then individual files if categories are coarse
+  const matchedCats = realData.categories.filter((c) => {
+    const hay = `${c.category} ${c.data_source}`.toLowerCase();
+    return def.categoryMatchers.some((m) => hay.includes(m));
+  });
+
+  if (matchedCats.length > 0) {
+    const totalOrig = matchedCats.reduce(
+      (acc, c) => acc + (includeZeros ? c.orig_bytes : c.non_zero_bytes),
+      0
+    );
+    const totalStored = matchedCats.reduce(
+      (acc, c) => acc + (tier === 'zstd' ? c.zstd_bytes : c.lz4_bytes),
+      0
+    );
+    const ratio =
+      totalOrig > 0 && totalStored > 0
+        ? Number((totalOrig / totalStored).toFixed(2))
+        : tier === 'zstd'
+          ? matchedCats[0].zstd_ratio_without_zeros
+          : matchedCats[0].lz4_ratio_without_zeros;
+    return {
+      ratio: Math.max(1.0, ratio),
+      sourceBadge: matchedCats[0].data_source || def.defaultSource,
+    };
+  }
+
+  const matchedFiles = realData.files.filter((f) => {
+    const hay = `${f.category} ${f.relpath} ${f.description} ${f.data_source}`.toLowerCase();
+    return def.categoryMatchers.some((m) => hay.includes(m));
+  });
+
+  if (matchedFiles.length > 0) {
+    const totalOrig = matchedFiles.reduce(
+      (acc, f) => acc + (includeZeros ? f.orig_bytes : f.non_zero_bytes),
+      0
+    );
+    const totalStored = matchedFiles.reduce(
+      (acc, f) => acc + (tier === 'zstd' ? f.zstd_stored_bytes : f.lz4_stored_bytes),
+      0
+    );
+    const ratio =
+      totalOrig > 0 && totalStored > 0
+        ? Number((totalOrig / totalStored).toFixed(2))
+        : tier === 'zstd'
+          ? def.fallbackZstd
+          : def.fallbackLz4;
+    return {
+      ratio: Math.max(1.0, ratio),
+      sourceBadge: matchedFiles[0].data_source || def.defaultSource,
+    };
+  }
+
+  return {
+    ratio: tier === 'zstd' ? def.fallbackZstd : def.fallbackLz4,
+    sourceBadge: def.defaultSource,
+  };
+}
 
 export function computeEcuMemorySavings(
   targetLogicalMb: number,
-  weights: Partial<WorkloadWeights>,
-  profiles: ZramWorkloadProfile[]
+  weights: Partial<RealWorkloadWeights>,
+  realData?: RealDataBenchReport,
+  tier: CompressionTier = 'zstd',
+  includeZeros = false,
+  _legacyProfiles?: ZramWorkloadProfile[]
 ): EcuSavingsResult {
   const clampedTargetMb = Math.min(2048, Math.max(32, targetLogicalMb));
 
-  const profileMap = new Map<string, ZramWorkloadProfile>();
-  for (const p of profiles) {
-    profileMap.set(p.name, p);
-  }
-
   let totalWeight = 0;
-  for (const key of PROFILE_KEYS) {
-    totalWeight += Math.max(0, weights[key] ?? 0);
-  }
-
-  const normalizedWeights: Record<keyof WorkloadWeights, number> = {
-    zero_bss: 0,
-    can_telemetry: 0,
-    qnx_slog2: 0,
-    robot_episode: 0,
-    elf_binary: 0,
-    random_entropy: 0,
-  };
-
-  if (totalWeight <= 0) {
-    const even = 100 / PROFILE_KEYS.length;
-    for (const key of PROFILE_KEYS) {
-      normalizedWeights[key] = even;
-    }
-  } else {
-    for (const key of PROFILE_KEYS) {
-      normalizedWeights[key] = (Math.max(0, weights[key] ?? 0) / totalWeight) * 100;
-    }
+  for (const def of SLICE_DEFS) {
+    totalWeight += Math.max(0, weights[def.key] ?? 0);
   }
 
   let physicalDramUsedMb = 0;
   const slices: EcuSliceBreakdown[] = [];
 
-  for (const key of PROFILE_KEYS) {
-    const weightPct = normalizedWeights[key];
+  for (const def of SLICE_DEFS) {
+    const weightPct =
+      totalWeight <= 0 ? 100 / SLICE_DEFS.length : (Math.max(0, weights[def.key] ?? 0) / totalWeight) * 100;
     const logicalMb = (clampedTargetMb * weightPct) / 100;
-    const matched = profileMap.get(key);
-    const fallback = DEFAULT_FALLBACK_RATIOS[key];
+    const { ratio, sourceBadge } = resolveRealRatioForSlice(def, realData, tier, includeZeros);
 
-    let measuredRatio = fallback.ratio;
-    if (matched) {
-      if (key === 'zero_bss' && matched.stored_bytes === 0 && matched.input_bytes > 0) {
-        measuredRatio = Infinity;
-      } else if (Number.isFinite(matched.ratio) && matched.ratio > 0) {
-        measuredRatio = matched.ratio;
-      } else if (matched.stored_bytes > 0 && matched.input_bytes > 0) {
-        measuredRatio = matched.input_bytes / matched.stored_bytes;
-      }
-    }
-
-    const physicalMb =
-      !Number.isFinite(measuredRatio) || measuredRatio > 10000
-        ? 0
-        : logicalMb / Math.max(0.98, measuredRatio);
+    const physicalMb = logicalMb / Math.max(1.0, ratio);
     const savedMb = Math.max(0, logicalMb - physicalMb);
-
     physicalDramUsedMb += physicalMb;
+
     slices.push({
-      name: key,
-      label: matched?.label || fallback.label,
+      name: def.key,
+      label: def.label,
+      sourceBadge,
       weightPct,
       logicalMb,
       physicalMb,
       savedMb,
-      measuredRatio,
+      measuredRatio: ratio,
     });
   }
 
@@ -129,10 +211,11 @@ export function computeEcuMemorySavings(
   const dramSavedMb = Math.max(0, clampedTargetMb - totalPhysicalFootprintMb);
   const dramSavedPct = (dramSavedMb / clampedTargetMb) * 100;
   const effectiveRatio =
-    totalPhysicalFootprintMb > 0 ? clampedTargetMb / totalPhysicalFootprintMb : clampedTargetMb;
+    totalPhysicalFootprintMb > 0 ? clampedTargetMb / totalPhysicalFootprintMb : 1.0;
 
   return {
     targetLogicalMb: clampedTargetMb,
+    compressionTier: tier,
     physicalDramUsedMb,
     metadataOverheadMb,
     totalPhysicalFootprintMb,

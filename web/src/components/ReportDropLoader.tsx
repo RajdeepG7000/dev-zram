@@ -93,7 +93,7 @@ export const ReportDropLoader: React.FC<ReportDropLoaderProps> = ({
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Drag and drop any <code className="text-slate-300">zram_bench_report.json</code>,{' '}
+            Drag and drop any <code className="text-slate-300">real_data_report.json</code>, <code className="text-slate-300">zram_bench_report.json</code>, <code className="text-slate-300">physical_ai_episode_report.json</code>,{' '}
             <code className="text-slate-300">zramctl status --json</code>, or raw{' '}
             <code className="text-slate-300">cat /dev/zram0.stats</code> capture to inspect runs 100% in-browser.
           </p>
@@ -180,7 +180,7 @@ export const ReportDropLoader: React.FC<ReportDropLoaderProps> = ({
         <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-xs font-mono text-slate-300">
           <FileUp className="w-4 h-4 text-emerald-400" />
           <span>
-            Drop <strong className="text-white">zram_bench_report.json</strong> or{' '}
+            Drop <strong className="text-white">real_data_report.json</strong>, <strong className="text-white">zram_bench_report.json</strong>, <strong className="text-violet-300">physical_ai_episode_report.json</strong>, or{' '}
             <strong className="text-cyan-300">zram0.stats</strong> here, or{' '}
             <span className="underline text-emerald-300">browse local filesystem</span>
           </span>

@@ -1,3 +1,4 @@
+export { isRealDataReportJson, parseRealDataReport } from './realDataParser.ts';
 import type {
   PageState,
   ParsedPhysicalAiDataset,
@@ -556,7 +557,18 @@ export function parsePhysicalAiReport(
     controller: pickString(targetRec, ['controller'], 'qnx-arm-rt-ctrl'),
     device: pickString(targetRec, ['device'], '/dev/zram0'),
     snapshot_device: pickString(targetRec, ['snapshot_device', 'snap_device'], '/dev/zram0.snap'),
-    control_hz: pickNumber(targetRec, ['control_hz', 'rate_hz']) ?? 500,
+    control_hz: pickNumber(targetRec, ['control_hz', 'qnx_rt_control_hz', 'rate_hz']) ?? 500,
+    ...(pickNumber(targetRec, ['qnx_rt_control_hz']) !== undefined
+      ? { qnx_rt_control_hz: Math.round(pickNumber(targetRec, ['qnx_rt_control_hz'])!) }
+      : {}),
+    ...(pickNumber(targetRec, ['plant_exchange_hz']) !== undefined
+      ? { plant_exchange_hz: Math.round(pickNumber(targetRec, ['plant_exchange_hz'])!) }
+      : {}),
+    ...(targetRec.data_source ? { data_source: String(targetRec.data_source) } : {}),
+    ...(targetRec.environment_label ? { environment_label: String(targetRec.environment_label) } : {}),
+    ...(targetRec.collision_halt_scope
+      ? { collision_halt_scope: String(targetRec.collision_halt_scope) }
+      : {}),
   };
 
   const summary = {
@@ -589,6 +601,12 @@ export function parsePhysicalAiReport(
       : {}),
     ...(pickNumber(sumRec, ['bg_compactions']) !== undefined
       ? { bg_compactions: Math.round(pickNumber(sumRec, ['bg_compactions'])!) }
+      : {}),
+    ...(pickNumber(sumRec, ['spsc_ring_drops']) !== undefined
+      ? { spsc_ring_drops: Math.round(pickNumber(sumRec, ['spsc_ring_drops'])!) }
+      : {}),
+    ...(pickOptionalBoolean(sumRec, ['sensor_noise_enabled']) !== undefined
+      ? { sensor_noise_enabled: pickOptionalBoolean(sumRec, ['sensor_noise_enabled']) }
       : {}),
   };
 
@@ -634,6 +652,19 @@ export function parsePhysicalAiReport(
 
   const report: PhysicalAiEpisodeReport = {
     schema_version: pickString(parsedJson, ['schema_version'], '1.0.0'),
+    ...(parsedJson.environment_label
+      ? { environment_label: String(parsedJson.environment_label) }
+      : {}),
+    ...(parsedJson.data_source ? { data_source: String(parsedJson.data_source) } : {}),
+    ...(pickNumber(parsedJson, ['qnx_rt_control_hz']) !== undefined
+      ? { qnx_rt_control_hz: Math.round(pickNumber(parsedJson, ['qnx_rt_control_hz'])!) }
+      : {}),
+    ...(pickNumber(parsedJson, ['plant_exchange_hz']) !== undefined
+      ? { plant_exchange_hz: Math.round(pickNumber(parsedJson, ['plant_exchange_hz'])!) }
+      : {}),
+    ...(parsedJson.collision_halt_scope
+      ? { collision_halt_scope: String(parsedJson.collision_halt_scope) }
+      : {}),
     target,
     summary,
     trajectory_sample,

@@ -230,10 +230,10 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
               <Sparkles className="w-4 h-4 text-violet-400 shrink-0" />
               <div>
                 <div className="text-xs font-semibold text-slate-100">
-                  Dual-Tier Priority-Aware Zstd Compactor
+                  Priority-Aware Compression (Direct /dev/zram0 Clients)
                 </div>
                 <div className="text-[11px] font-mono text-slate-400">
-                  prio &ge; 15 RT LZ4 fastpath · prio 8 idle Zstd-L3
+                  Direct /dev/zram0 prio &ge; 15 RT LZ4 · prio 8 idle Zstd-L3
                 </div>
               </div>
             </div>
@@ -261,7 +261,7 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
                   )}
                 </div>
                 <div className="text-[11px] font-mono text-slate-400">
-                  DCMD_ZRAM_SNAPSHOT &rarr; /dev/zram0.snap
+                  DCMD_ZRAM_SNAPSHOT &rarr; /dev/zram0.snap (QNX 8.0 QEMU + KVM)
                 </div>
               </div>
             </div>

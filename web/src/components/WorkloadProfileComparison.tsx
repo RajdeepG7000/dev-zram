@@ -123,14 +123,14 @@ export const WorkloadProfileComparison: React.FC<WorkloadProfileComparisonProps>
           <div className="flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-emerald-400" />
             <h2 className="text-base font-semibold text-slate-100">
-              Embedded QNX Workload Profile Comparison
+              Synthetic Unit & Stress Test Profiles
             </h2>
             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-              {profiles.length} Profiles · MsgSend I/O
+              Synthetic Stress Suite · Measured on QNX 8.0 QEMU + KVM
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Throughput (MB/s), compression ratio, and QNX microkernel <code className="text-slate-300">MsgSend</code> <code className="text-slate-300">p50</code>/<code className="text-slate-300">p99</code> read/write latency (µs) across real embedded payloads.
+            Deterministic unit &amp; stress profiles (CRC32, RMW, ENOSPC, CoW, discard) measured on QNX 8.0 QEMU + KVM — see Real-Data Benchmarks above for real corpus ratios. Already-compressed camera video/JPEG/H.264 achieves ~1.00x (raw 4 KiB fallback).
           </p>
         </div>
 
@@ -302,7 +302,7 @@ export const WorkloadProfileComparison: React.FC<WorkloadProfileComparisonProps>
                 {(tab === 'overview' || tab === 'latency') && (
                   <div className="rounded-lg bg-slate-900/65 border border-slate-800/80 p-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                      <span>QNX MsgSend Latency (µs)</span>
+                      <span>MsgSend Latency (µs · QNX 8.0 QEMU + KVM)</span>
                       <span className="text-[10px] text-violet-300">solid=p50 · bar=p99</span>
                     </div>
 
