@@ -80,6 +80,7 @@ struct zram_store {
     uint64_t        snapshot_latency_us;
     uint64_t        snapshot_generation;
 
+    atomic_bool          snap_in_progress;
     atomic_uint_fast64_t last_fg_write_ns;
     atomic_uint_fast64_t read_ops;
     atomic_uint_fast64_t write_ops;
@@ -235,6 +236,7 @@ int zram_store_create(uint64_t disksize_bytes, uint64_t mem_limit_bytes,
         initialized_stripes++;
     }
 
+    atomic_init(&st->snap_in_progress, false);
     atomic_init(&st->last_fg_write_ns, 0ULL);
     atomic_init(&st->read_ops, 0ULL);
     atomic_init(&st->write_ops, 0ULL);
@@ -756,6 +758,7 @@ int zram_store_snapshot(zram_store_t *store, zram_snap_info_t *out_info)
         return EINVAL;
     }
 
+    atomic_store_explicit(&store->snap_in_progress, true, memory_order_release);
     uint64_t t0 = store_monotonic_ns();
 
     for (size_t i = 0; i < ZRAM_NUM_LOCK_STRIPES; ++i) {
@@ -800,6 +803,7 @@ int zram_store_snapshot(zram_store_t *store, zram_snap_info_t *out_info)
     for (size_t i = ZRAM_NUM_LOCK_STRIPES; i > 0U; --i) {
         pthread_mutex_unlock(&store->stripe_locks[i - 1U]);
     }
+    atomic_store_explicit(&store->snap_in_progress, false, memory_order_release);
 
     if (out_info != NULL) {
         out_info->disksize_bytes      = store->disksize_bytes;
@@ -856,7 +860,16 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
     uint8_t raw_page[ZRAM_PAGE_SIZE];
     uint8_t zstd_buf[ZRAM_RAW_FALLBACK_BYTES];
 
+    if (atomic_load_explicit(&store->snap_in_progress, memory_order_acquire)) {
+        return 0;
+    }
+
+    uint32_t steps_done = 0U;
     for (uint32_t step = 0; step < max_pages; ++step) {
+        if (atomic_load_explicit(&store->snap_in_progress, memory_order_acquire)) {
+            break;
+        }
+        steps_done = step + 1U;
         uint32_t page_idx = (uint32_t)(((uint64_t)cursor + step) % total);
         pthread_mutex_t *stripe =
             &store->stripe_locks[page_idx % ZRAM_NUM_LOCK_STRIPES];
@@ -891,6 +904,12 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         if (!ZSTD_isError(zsize) && zsize > 0U &&
             (zsize + ZRAM_ZSTD_MIN_SAVING_BYTES) <= (size_t)lz4_size) {
             zblob = zram_blob_alloc(ZRAM_PAGE_ZSTD, zstd_buf, (uint16_t)zsize);
+        }
+
+        if (atomic_load_explicit(&store->snap_in_progress, memory_order_acquire)) {
+            free(zblob);
+            zram_blob_release(store, lz4_blob, false);
+            break;
         }
 
         pthread_mutex_lock(stripe);
@@ -944,7 +963,7 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
     }
 
     pthread_mutex_lock(&store->acct_lock);
-    store->compact_cursor = (uint32_t)(((uint64_t)cursor + max_pages) % total);
+    store->compact_cursor = (uint32_t)(((uint64_t)cursor + steps_done) % total);
     pthread_mutex_unlock(&store->acct_lock);
 
     if (compacted_out != NULL) {
@@ -984,6 +1003,7 @@ int zram_store_reset(zram_store_t *store)
     store->snapshot_active = false;
     store->snapshot_latency_us = 0ULL;
 
+    atomic_store_explicit(&store->snap_in_progress, false, memory_order_relaxed);
     atomic_store_explicit(&store->last_fg_write_ns, 0ULL, memory_order_relaxed);
     atomic_store_explicit(&store->read_ops, 0ULL, memory_order_relaxed);
     atomic_store_explicit(&store->write_ops, 0ULL, memory_order_relaxed);

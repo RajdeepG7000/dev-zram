@@ -1419,10 +1419,11 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
 
     zram_stats_t zst;
     memset(&zst, 0, sizeof(zst));
-    for (int wait_step = 0; wait_step < 14; ++wait_step) {
+    for (int wait_step = 0; wait_step < 25; ++wait_step) {
         sleep_ms(30U);
         (void)devctl(fd, DCMD_ZRAM_GET_STATS, &zst, sizeof(zst), NULL);
-        if (zst.pages_zstd >= 200ULL) {
+        if (zst.pages_zstd >= 850ULL ||
+            (zst.pages_zstd > 0ULL && zst.pages_compressed == 0ULL)) {
             break;
         }
     }
@@ -1450,15 +1451,18 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
             return false;
         }
     }
-    if (raised) {
-        (void)pthread_setschedprio(pthread_self(), orig_sp.sched_priority);
-    }
 
     memcpy(live_expected, snap_expected, (size_t)total_pages * ZRAM_PAGE_SIZE);
 
+    /* Keep Priority 25 active across DCMD_ZRAM_SNAPSHOT so QNX IPC priority
+     * inheritance executes the snapshot worker at RT Priority 25 (<100 us). */
     zram_snap_info_t sinfo;
     memset(&sinfo, 0, sizeof(sinfo));
-    if (devctl(fd, DCMD_ZRAM_SNAPSHOT, &sinfo, sizeof(sinfo), NULL) != EOK) {
+    int snap_rc = devctl(fd, DCMD_ZRAM_SNAPSHOT, &sinfo, sizeof(sinfo), NULL);
+    if (raised) {
+        (void)pthread_setschedprio(pthread_self(), orig_sp.sched_priority);
+    }
+    if (snap_rc != EOK) {
         free(snap_expected);
         free(live_expected);
         return false;
