@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Building a Real-Time Compressed RAM Resource Manager (dev-zram) on QNX OS 8.0 — QNX OS 8.0 Codelab</title>
+  <style>
+    :root {
+      --bg: #070d19;
+      --bg-elev: #0e172a;
+      --bg-card: #111c33;
+      --bg-code: #09101f;
+      --border: #1f3152;
+      --border-strong: #2c4674;
+      --text: #e2e8f0;
+      --text-muted: #94a3b8;
+      --heading: #f8fafc;
+      --accent: #38bdf8;
+      --accent-strong: #0ea5e9;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --purple: #a78bfa;
+      --rose: #fb7185;
+      --inline-code-bg: rgba(56, 189, 248, 0.13);
+      --inline-code-fg: #7dd3fc;
+      --shadow: 0 14px 34px rgba(0, 0, 0, 0.38);
+    }
+    html[data-theme="light"] {
+      --bg: #f1f5f9;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-card-subtle: #f8fafc;
+      --bg-code: #0f172a;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #1e293b;
+      --text-muted: #475569;
+      --heading: #0f172a;
+      --accent: #0284c7;
+      --accent-strong: #0369a1;
+      --emerald: #059669;
+      --amber: #d97706;
+      --purple: #7c3aed;
+      --rose: #e11d48;
+      --inline-code-bg: #e0f2fe;
+      --inline-code-fg: #0369a1;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      font-size: 15.5px;
+    }
+    .progress-track {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: rgba(56, 189, 248, 0.14);
+      z-index: 100;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #34d399);
+      transition: width 0.12s ease-out;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 24px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      color: var(--heading);
+      font-size: 15px;
+    }
+    .brand-badge {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: var(--accent);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .completion-pill {
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      color: var(--emerald);
+      background: rgba(52, 211, 153, 0.1);
+    }
+    .theme-btn {
+      cursor: pointer;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .theme-btn:hover { border-color: var(--accent); }
+    .layout {
+      max-width: 1340px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 32px;
+      padding: 28px 24px 72px;
+    }
+    .sidebar {
+      position: sticky;
+      top: 74px;
+      align-self: start;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+    .sidebar-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1.1px;
+      color: var(--text-muted);
+      font-weight: 700;
+      margin: 0 0 12px 4px;
+    }
+    .toc-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .toc-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      text-decoration: none;
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.35;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+    .toc-link:hover {
+      background: rgba(56, 189, 248, 0.08);
+      color: var(--heading);
+    }
+    .toc-link.active {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.38);
+      color: var(--heading);
+      font-weight: 600;
+    }
+    .toc-num {
+      flex-shrink: 0;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--text);
+    }
+    .toc-link.active .toc-num {
+      background: var(--accent);
+      color: #06121f;
+    }
+    .toc-link.done .toc-num {
+      background: var(--emerald);
+      color: #042419;
+    }
+    .toc-dur {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .hero {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(52, 211, 153, 0.08));
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 28px 32px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+    }
+    .hero-eyebrow {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    .hero h1 {
+      margin: 0 0 16px;
+      font-size: clamp(24px, 3vw, 33px);
+      line-height: 1.24;
+      color: var(--heading);
+    }
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .meta-tag {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+    }
+    .intro-box p { margin: 0 0 12px; }
+    .step-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 32px;
+      margin-bottom: 26px;
+      box-shadow: var(--shadow);
+      scroll-margin-top: 84px;
+    }
+    .step-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 16px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .step-badge {
+      flex-shrink: 0;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0ea5e9, #2dd4bf);
+      color: #04131f;
+      font-weight: 800;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .step-header h2 {
+      margin: 0;
+      font-size: 21px;
+      line-height: 1.3;
+      color: var(--heading);
+      flex: 1;
+    }
+    .step-time {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    h3 {
+      margin: 24px 0 10px;
+      font-size: 17.5px;
+      color: var(--heading);
+    }
+    h4 {
+      margin: 18px 0 8px;
+      font-size: 15.5px;
+      color: var(--heading);
+    }
+    p { margin: 0 0 14px; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, monospace;
+      font-size: 0.89em;
+      background: var(--inline-code-bg);
+      color: var(--inline-code-fg);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .code-card {
+      margin: 16px 0 20px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid #223557;
+      background: var(--bg-code);
+    }
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      background: #101b31;
+      border-bottom: 1px solid #1f3152;
+    }
+    .code-lang {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #93c5fd;
+      letter-spacing: 0.4px;
+    }
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid #304a78;
+      background: #162544;
+      color: #e2e8f0;
+      font-size: 12px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .copy-btn:hover {
+      border-color: #38bdf8;
+      background: #1d325c;
+    }
+    .copy-btn.copied {
+      border-color: #34d399;
+      background: rgba(16, 185, 129, 0.22);
+      color: #6ee7b7;
+    }
+    pre {
+      margin: 0;
+      padding: 15px 18px;
+      overflow-x: auto;
+      font-size: 13.3px;
+      line-height: 1.56;
+      color: #e2e8f0;
+    }
+    pre code {
+      background: transparent;
+      color: inherit;
+      padding: 0;
+      font-size: inherit;
+    }
+    .tok-comment { color: #64748b; font-style: italic; }
+    .tok-string { color: #86efac; }
+    .tok-preproc { color: #f472b6; font-weight: 600; }
+    .tok-kw { color: #7dd3fc; font-weight: 600; }
+    .tok-qnx { color: #fcd34d; font-weight: 600; }
+
+    .callout {
+      margin: 18px 0;
+      padding: 14px 18px;
+      border-radius: 11px;
+      border-left: 4px solid var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .callout-title {
+      font-weight: 700;
+      font-size: 13.5px;
+      margin-bottom: 5px;
+      color: var(--heading);
+    }
+    .callout p { margin: 0; font-size: 14.5px; }
+    .callout-tip { border-left-color: var(--emerald); background: rgba(52, 211, 153, 0.09); }
+    .callout-important { border-left-color: var(--purple); background: rgba(167, 139, 250, 0.10); }
+    .callout-warning, .callout-caution { border-left-color: var(--amber); background: rgba(251, 191, 36, 0.10); }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin: 16px 0 20px;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th, td {
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: rgba(56, 189, 248, 0.09);
+      color: var(--heading);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(56, 189, 248, 0.04); }
+
+    .arch-figure {
+      margin: 20px 0 22px;
+    }
+    .arch-figure svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+    }
+    .arch-figure figcaption {
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+    .step-footer {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      justify-content: flex-end;
+    }
+    .complete-btn {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .complete-btn:hover { border-color: var(--emerald); color: var(--emerald); }
+    .complete-btn.done {
+      background: rgba(52, 211, 153, 0.16);
+      border-color: var(--emerald);
+      color: var(--emerald);
+    }
+    footer {
+      text-align: center;
+      padding: 24px;
+      color: var(--text-muted);
+      font-size: 13px;
+      border-top: 1px solid var(--border);
+    }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; padding: 18px 16px 48px; }
+      .sidebar { position: static; max-height: none; }
+      .step-card, .hero { padding: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="progress-track"><div class="progress-bar" id="readProgress"></div></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">QNX SDP 8.0 CODELAB</span>
+      <span>dev-zram · Compressed RAM Resource Manager</span>
+    </div>
+    <div class="topbar-controls">
+      <span class="completion-pill" id="completionStatus">0 / 8 Steps Completed</span>
+      <button type="button" class="theme-btn" id="themeToggle" onclick="toggleTheme()">Light / Dark</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar" aria-label="Codelab Steps">
+      <div class="sidebar-label">Hands-On Modules</div>
+      <ul class="toc-list" id="tocList">
+        <li><a class="toc-link" href="#step-1-why-writable-compressed-ram-storage-" data-target="step-1-why-writable-compressed-ram-storage-"><span class="toc-num">1</span><span>Why Writable Compressed RAM Storage on QNX OS 8.0?</span><span class="toc-dur">6 min</span></a></li>
+        <li><a class="toc-link" href="#step-2-setting-up-wsl2-qnx-sdp-8-0-qemu-tar" data-target="step-2-setting-up-wsl2-qnx-sdp-8-0-qemu-tar"><span class="toc-num">2</span><span>Setting Up WSL2, QNX SDP 8.0 &amp; QEMU Target</span><span class="toc-dur">7 min</span></a></li>
+        <li><a class="toc-link" href="#step-3-dual-tier-priority-aware-page-store-" data-target="step-3-dual-tier-priority-aware-page-store-"><span class="toc-num">3</span><span>Dual-Tier Priority-Aware Page Store &amp; <code>&lt;100 us</code> CoW Snapshots</span><span class="toc-dur">9 min</span></a></li>
+        <li><a class="toc-link" href="#step-4-mounting-qnx-s-power-safe-filesystem" data-target="step-4-mounting-qnx-s-power-safe-filesystem"><span class="toc-num">4</span><span>Mounting QNX&#x27;s Power-Safe Filesystem (<code>fs-qnx6.so</code> on <code>/mnt/zram</code>)</span><span class="toc-dur">8 min</span></a></li>
+        <li><a class="toc-link" href="#step-5-host-testing-dual-architecture-cross" data-target="step-5-host-testing-dual-architecture-cross"><span class="toc-num">5</span><span>Host Testing &amp; Dual-Architecture Cross-Compilation (<code>qcc</code>)</span><span class="toc-dur">5 min</span></a></li>
+        <li><a class="toc-link" href="#step-6-live-qnx-8-0-qemu-benchmark-cow-snap" data-target="step-6-live-qnx-8-0-qemu-benchmark-cow-snap"><span class="toc-num">6</span><span>Live QNX 8.0 QEMU Benchmark, CoW Snapshot &amp; <code>/mnt/zram</code> Verification</span><span class="toc-dur">7 min</span></a></li>
+        <li><a class="toc-link" href="#step-7-live-physical-ai-6-axis-robot-arm-bl" data-target="step-7-live-physical-ai-6-axis-robot-arm-bl"><span class="toc-num">7</span><span>Live Physical AI 6-Axis Robot Arm Black-Box Showcase</span><span class="toc-dur">5 min</span></a></li>
+        <li><a class="toc-link" href="#step-8-kernel-trace-proof-tracelogger-dev-z" data-target="step-8-kernel-trace-proof-tracelogger-dev-z"><span class="toc-num">8</span><span>Kernel Trace Proof (<code>tracelogger</code>) &amp; <code>dev-zram Studio</code> Replay UI</span><span class="toc-dur">3 min</span></a></li>
+      </ul>
+    </nav>
+
+    <main>
+      <section class="hero">
+        <div class="hero-eyebrow">QNX Global Hackathon 2026 · Hands-On Systems Tutorial</div>
+        <h1>Building a Real-Time Compressed RAM Resource Manager (dev-zram) on QNX OS 8.0</h1>
+        <div class="meta-strip">
+          <span class="meta-tag">Target: QNX OS 8.0 (procnto-smp-instr)</span>
+          <span class="meta-tag">Toolchain: QNX SDP 8.0 · qcc 12.2.0</span>
+          <span class="meta-tag">Architectures: x86_64 &amp; aarch64le</span>
+          <span class="meta-tag">Duration: ~45 Minutes</span>
+          <span class="meta-tag">License: MIT</span>
+        </div>
+        <div class="intro-box">
+          <p>Welcome to this hands-on systems engineering codelab! In ~50 minutes, you will design, cross-compile, mount, benchmark, kernel-trace, and close-loop test **<code>dev-zram</code><strong> — a priority-aware, Copy-on-Write snapshot-capable </strong>ephemeral writable compressed POSIX block/storage Resource Manager<strong> built natively for </strong>QNX OS 8.0** (<code>QNX SDP 8.0</code>).</p>
+<p><strong>What You Will Build &amp; Learn:</strong></p>
+<ul><li><strong>Microkernel Compressed Storage (Off the Page-Fault Path):</strong> Why QNX OS 8.0 discontinued on-demand paging/swap to guarantee zero page-fault jitter, and how a user-space Resource Manager (<code>dev-zram</code>) delivers <code>3x–5x</code> ephemeral RAM storage density with zero eMMC flash wear.</li><li>**Mounting QNX&#x27;s Power-Safe Filesystem (<code>fs-qnx6.so</code> on <code>/mnt/zram</code>):** Solving the four real-world <code>devb-loopback</code> + <code>io-blk.so</code> integration requirements (<code>IOFUNC_PC_SYNC_IO</code> + <code>io_sync</code>, the <code>S_IFREG</code> vs <code>S_IFBLK</code> <code>st_size &gt;&gt; 9</code> geometry trap, <code>DCMD_CAM_DEVINFO</code>, 512-byte boot probes, and <code>SH_DENYNO</code> concurrency).</li><li>**Priority-Aware Dual-Tier Compression (<code>LZ4</code> + Idle <code>libzstd</code>) &amp; <code>&lt;100 us</code> CoW Snapshots:** Keeping real-time callers (<code>ctp-&gt;info.priority &gt;= 15</code>) on a deterministic microsecond LZ4 fast path while a Priority-8 background compactor (<code>--bg-zstd</code>) recompresses cold pages with <code>libzstd</code>, plus reference-counted <code>&lt;100 us</code> zero-copy incident snapshots (<code>/dev/zram0.snap</code>).</li><li><strong>Live Physical AI 6-Axis Robot Arm Black-Box Flight Recorder:</strong> Driving a 3D 6-DOF MuJoCo robot arm from a <code>500 Hz</code> (<code>2 ms</code>) Priority-25 <code>SCHED_FIFO</code> controller (<code>qnx-arm-rt-ctrl</code>) inside QNX 8.0 QEMU — triggering a <code>&lt;1 ms</code> collision halt, <code>&lt;100 us</code> <code>DCMD_ZRAM_SNAPSHOT</code> freeze (<code>0</code> flash writes), and byte-exact trajectory replay in <code>dev-zram Studio</code>.</li></ul>
+        </div>
+      </section>
+
+      <article class="step-card" id="step-1-why-writable-compressed-ram-storage-">  <div class="step-header">    <div class="step-badge">1</div>    <h2>Why Writable Compressed RAM Storage on QNX OS 8.0?</h2>    <span class="step-time">6 min</span>  </div>  <p>Three converging industry realities make ephemeral compressed RAM storage one of the highest-leverage building blocks missing from embedded <strong>QNX OS 8.0</strong> deployments today:</p>
+<ol><li>**35% Engineering Time Lost to OS Plumbing (<em>QNX Under the Hood 2026</em> Study):<strong> Embedded and automotive software teams report spending </strong>35% of engineering cycles** rebuilding foundational infrastructure (&quot;software plumbing&quot;) instead of differentiating control and AI logic.</li><li>**Automotive eMMC Flash Wear-Out (NHTSA Recall <code>21V-035</code> — <code>134,951</code> Vehicles):** Continuous high-frequency diagnostic logging (<code>slog2</code>, telemetry frames, flight-recorder traces) burned out soldered <code>8 GB</code> automotive eMMC flash chips in the field, disabling safety-critical rearview backup cameras and defrosters.</li><li><strong>Single-Chip AI Cockpits &amp; Physical AI under Deterministic Memory Rules:</strong> On <code>QNX Hypervisor 8.0</code> cockpit SoCs and humanoid/industrial robotics controllers, static <code>.qvmconf</code> guest RAM carve-outs tightly cap QNX&#x27;s physical DRAM budget. At the same time, <strong>QNX SDP 8.0 officially discontinued On-Demand Paging / Anonymous Swap</strong> so <code>procnto</code> guarantees deterministic zero page-fault scheduling jitter.</li></ol>
+<aside class="callout callout-important">  <div class="callout-title">Ephemeral Writable Compressed Storage — NEVER Anonymous Swap</div>  <p><code>dev-zram</code> is strictly an <strong>ephemeral writable compressed POSIX block/storage Resource Manager</strong> (<code>/dev/zram0</code> and <code>/mnt/zram</code>), <strong>never</strong> process virtual-memory anonymous swap. Every byte of RTOS code, stack, and heap remains locked in deterministic physical RAM; <code>dev-zram</code> compresses high-volume <em>storage</em> payloads (<code>slog2</code> logs, <code>.kev</code> kernel traces, IPC ring buffers, and 500 Hz robot black-box episodes) inside an MMU-isolated user-space process completely off <code>procnto</code>&#x27;s page-fault path.</p></aside>
+<figure class="arch-figure" aria-label="QNX OS 8.0 dev-zram v2 Resource Manager &amp; Physical AI Architecture">
+  <svg viewBox="0 0 980 460" role="img" aria-labelledby="archTitle archDesc" xmlns="http://www.w3.org/2000/svg">
+    <title id="archTitle">dev-zram v2 QNX OS 8.0 Compressed Storage, QNX6 Filesystem &amp; Physical AI Architecture</title>
+    <desc id="archDesc">QNX 8.0 user-space clients, mounted fs-qnx6.so via devb-loopback, and a Priority-25 500 Hz Physical AI 6-DOF robot arm controller communicate via synchronous QNX IPC through procnto-smp-instr to dev-zram (/dev/zram0, /dev/zram0.snap, /dev/zram0.stats) with Priority-Aware LZ4, background libzstd compaction, and sub-100 microsecond CoW snapshots.</desc>
+    <defs>
+      <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#0b1220"/>
+        <stop offset="100%" stop-color="#111c33"/>
+      </linearGradient>
+      <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+      </marker>
+      <marker id="arrowEmerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+      </marker>
+      <marker id="arrowViolet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+      </marker>
+      <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+      </marker>
+    </defs>
+
+    <rect x="4" y="4" width="972" height="452" rx="14" fill="url(#bgGrad)" stroke="#243556" stroke-width="1.5"/>
+
+    <!-- Top Band: QNX 8.0 Clients & Mounted Filesystem -->
+    <text x="26" y="30" fill="#94a3b8" font-size="11" font-weight="700" letter-spacing="1.1">USER-SPACE CLIENTS, MOUNTED POWER-SAFE FILESYSTEM &amp; PHYSICAL AI CONTROLLER</text>
+
+    <rect x="24" y="44" width="298" height="82" rx="10" fill="#132238" stroke="#38bdf8" stroke-width="1.3"/>
+    <text x="38" y="66" fill="#e2e8f0" font-size="12.5" font-weight="700">Mounted QNX6 FS (/mnt/zram)</text>
+    <text x="38" y="85" fill="#7dd3fc" font-size="11" font-family="monospace">devb-loopback + io-blk.so + fs-qnx6.so</text>
+    <text x="38" y="102" fill="#94a3b8" font-size="10.8">blksz=4096 · denyno · IOFUNC_PC_SYNC_IO</text>
+    <text x="38" y="117" fill="#94a3b8" font-size="10.8">Zero eMMC flash wear for slog2 &amp; .kev logs</text>
+
+    <rect x="341" y="44" width="298" height="82" rx="10" fill="#132238" stroke="#34d399" stroke-width="1.3"/>
+    <text x="355" y="66" fill="#e2e8f0" font-size="12.5" font-weight="700">500 Hz Physical AI Arm Controller</text>
+    <text x="355" y="85" fill="#6ee7b7" font-size="11" font-family="monospace">qnx-arm-rt-ctrl (Prio 25 SCHED_FIFO)</text>
+    <text x="355" y="102" fill="#94a3b8" font-size="10.8">MuJoCo 6-DOF TCP :5555 · &lt;1 ms collision halt</text>
+    <text x="355" y="117" fill="#94a3b8" font-size="10.8">DCMD_ZRAM_SNAPSHOT (&lt;100 us) + .snap replay</text>
+
+    <rect x="658" y="44" width="298" height="82" rx="10" fill="#132238" stroke="#a78bfa" stroke-width="1.3"/>
+    <text x="672" y="66" fill="#e2e8f0" font-size="12.5" font-weight="700">zramctl, zram-bench &amp; Telemetry</text>
+    <text x="672" y="85" fill="#c4b5fd" font-size="11" font-family="monospace">devctl(DCMD_ZRAM_*) · /dev/zram0.stats</text>
+    <text x="672" y="102" fill="#94a3b8" font-size="10.8">6 embedded profiles + CoW snapshot verifier</text>
+    <text x="672" y="117" fill="#94a3b8" font-size="10.8">Feeds dev-zram Studio (web/) &amp; replay UI</text>
+
+    <!-- IPC Arrows -->
+    <line x1="173" y1="128" x2="173" y2="164" stroke="#38bdf8" stroke-width="1.8" marker-start="url(#arrowCyan)" marker-end="url(#arrowCyan)"/>
+    <line x1="490" y1="128" x2="490" y2="164" stroke="#34d399" stroke-width="1.8" marker-start="url(#arrowEmerald)" marker-end="url(#arrowEmerald)"/>
+    <line x1="807" y1="128" x2="807" y2="164" stroke="#a78bfa" stroke-width="1.8" marker-start="url(#arrowViolet)" marker-end="url(#arrowViolet)"/>
+
+    <!-- Middle Band: QNX 8.0 Microkernel -->
+    <rect x="24" y="168" width="932" height="58" rx="10" fill="#1e1b4b" stroke="#818cf8" stroke-width="1.6"/>
+    <text x="44" y="192" fill="#e0e7ff" font-size="13.5" font-weight="700">QNX OS 8.0 Microkernel (procnto-smp-instr) — Zero On-Demand Paging Jitter</text>
+    <text x="44" y="212" fill="#a5b4fc" font-size="11.3" font-family="monospace">Priority-Propagating IPC: MsgSendv → MsgReceivev → MsgReplyv (ctp-&gt;info.priority)  |  TraceEvent → tracelogger</text>
+
+    <!-- Kernel to Resmgr Arrows -->
+    <line x1="310" y1="228" x2="310" y2="262" stroke="#38bdf8" stroke-width="1.8" marker-start="url(#arrowCyan)" marker-end="url(#arrowCyan)"/>
+    <line x1="670" y1="228" x2="670" y2="262" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+
+    <!-- Bottom Band: dev-zram v2 Resource Manager Process -->
+    <rect x="24" y="266" width="932" height="170" rx="12" fill="#0f1f2e" stroke="#2dd4bf" stroke-width="1.6"/>
+    <text x="42" y="290" fill="#5eead4" font-size="12.5" font-weight="700" letter-spacing="0.5">USER-SPACE RESOURCE MANAGER: dev-zram (--size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15)</text>
+
+    <!-- Left Box inside dev-zram: Tri-Node Dispatch -->
+    <rect x="42" y="302" width="415" height="118" rx="8" fill="#132a3e" stroke="#38bdf8" stroke-width="1.1"/>
+    <text x="56" y="323" fill="#f8fafc" font-size="12.5" font-weight="700">POSIX Resmgr Dispatch &amp; Tri-Node Namespace</text>
+    <text x="56" y="342" fill="#93c5fd" font-size="11" font-family="monospace">ChannelCreate · dispatch_create_channel · thread_pool</text>
+    <text x="56" y="361" fill="#cbd5e1" font-size="11">• /dev/zram0 : S_IFREG | 0660, io_sync, DCMD_CAM_DEVINFO</text>
+    <text x="56" y="379" fill="#cbd5e1" font-size="11">• /dev/zram0.snap : immutable read-only CoW snapshot view</text>
+    <text x="56" y="397" fill="#cbd5e1" font-size="11">• /dev/zram0.stats : live virtual JSON telemetry node</text>
+
+    <line x1="459" y1="361" x2="494" y2="361" stroke="#34d399" stroke-width="1.8" marker-start="url(#arrowEmerald)" marker-end="url(#arrowEmerald)"/>
+
+    <!-- Right Box inside dev-zram: Dual-Tier + CoW Page Store -->
+    <rect x="498" y="302" width="440" height="118" rx="8" fill="#112e2b" stroke="#34d399" stroke-width="1.1"/>
+    <text x="514" y="323" fill="#f8fafc" font-size="12.5" font-weight="700">Dual-Tier + Refcounted CoW 4 KiB Page Store</text>
+    <text x="514" y="342" fill="#6ee7b7" font-size="11" font-family="monospace">64-Stripe PTHREAD_PRIO_INHERIT + Hard mem_limit</text>
+    <text x="514" y="361" fill="#cbd5e1" font-size="11">• RT Fast Path (prio &gt;= 15): ZERO (0 B) → LZ4 → RAW</text>
+    <text x="514" y="379" fill="#cbd5e1" font-size="11">• Idle Compactor (prio 8): cold LZ4 → libzstd (ZSTD lvl 3)</text>
+    <text x="514" y="397" fill="#cbd5e1" font-size="11">• &lt;100 us Zero-Copy CoW Snapshot (refcount + fault split)</text>
+  </svg>
+  <figcaption>Figure 1 — QNX OS 8.0 <code>dev-zram</code> v2 architecture: mounted <code>fs-qnx6.so</code> filesystem, Priority-25 500 Hz Physical AI controller, priority-aware LZ4 + idle <code>libzstd</code> compaction, and <code>&lt;100 us</code> Copy-on-Write snapshots.</figcaption>
+</figure>
+<h3 id="how-dev-zram-fits-into-the-qnx-os-8-0-storage-landscape">How <code>dev-zram</code> Fits into the QNX OS 8.0 Storage Landscape</h3>
+<div class="table-wrap"><table><thead><tr><th>QNX 8.0 Storage Mechanism</th><th>Writable?</th><th>Compressed in RAM?</th><th>Quota Enforcement</th><th>Tradeoff for Logs, Traces &amp; Robotics Black-Boxes</th></tr></thead><tbody><tr><td>**<code>devb-ram</code> / <code>io-blk ramdisk=</code>**</td><td>Yes (<code>fs-qnx6</code>)</td><td>**No (<code>1:1</code> raw)**</td><td>Fixed upfront size</td><td>Allocates **100% uncompressed physical DRAM upfront (<code>calloc</code>)**, even when the stored logs and traces are highly compressible</td></tr><tr><td>**<code>/dev/shmem</code>**</td><td>Yes (flat files)</td><td>**No (<code>1:1</code> raw)**</td><td>None per directory</td><td>Flat uncompressed memory objects; lacks per-mount physical RAM caps, block FS semantics, or CoW snapshots</td></tr><tr><td>**<code>fs-qcfs</code> / <code>fs-squash</code> / <code>devb-cnd</code>**</td><td><strong>No (Read-Only)</strong></td><td>Yes</td><td>Read-only image</td><td>Strictly <strong>read-only</strong> boot/asset images — cannot absorb live runtime <code>slog2</code> logs, <code>.kev</code> captures, or 500 Hz telemetry</td></tr><tr><td><strong>Raw eMMC / NVMe / QSPI</strong></td><td>Yes (<code>fs-qnx6</code>)</td><td>No</td><td>Partition size</td><td>Causes flash cell wear-out (Recall <code>21V-035</code>) and millisecond write-amplification latency spikes</td></tr><tr><td>**<code>dev-zram</code> (This Codelab)**</td><td>**Yes (<code>fs-qnx6</code> + POSIX)**</td><td>**Yes (<code>LZ4</code> + <code>libzstd</code> + Zero Dedup)**</td><td>**Hard <code>--mem-limit</code> (<code>ENOSPC</code>)**</td><td>Dynamic 4 KiB page allocation, priority-aware RT fast path, <code>&lt;100 us</code> CoW snapshots (<code>/dev/zram0.snap</code>), and **<code>0</code> flash wear**</td></tr></tbody></table></div>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-1-why-writable-compressed-ram-storage-" onclick="toggleStep('step-1-why-writable-compressed-ram-storage-')"><span class="check-icon">✓</span> Mark Step 1 Complete</button></div></article>
+
+      <article class="step-card" id="step-2-setting-up-wsl2-qnx-sdp-8-0-qemu-tar">  <div class="step-header">    <div class="step-badge">2</div>    <h2>Setting Up WSL2, QNX SDP 8.0 &amp; QEMU Target</h2>    <span class="step-time">7 min</span>  </div>  <p>You can run every step on a **Windows 11 laptop with WSL2 (<code>Ubuntu-24.04</code>, <code>WSLg</code> enabled)** and hardware KVM acceleration, or on native Ubuntu 22.04/24.04 Linux.</p>
+<h3 id="1-prepare-native-linux-storage-host-dependencies">1. Prepare Native Linux Storage &amp; Host Dependencies</h3>
+<p>Keep your workspace inside WSL2&#x27;s native <code>ext4</code> filesystem (<code>~/projects/dev-zram</code>) rather than <code>/mnt/c/...</code> so <code>qcc</code> cross-builds and QEMU disk I/O run at full speed:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-kw">sudo</span> <span class="tok-kw">apt</span> update &amp;&amp; <span class="tok-kw">sudo</span> <span class="tok-kw">apt</span> install -y \
+  build-essential libzstd-dev <span class="tok-kw">git</span> openssh-client python3 python3-venv nodejs <span class="tok-kw">npm</span> qemu-system-x86
+
+<span class="tok-kw">cd</span> ~/projects/dev-zram</code></pre></div>
+<h3 id="2-source-qnx-sdp-8-0-safely-in-set-u-scripts">2. Source QNX SDP 8.0 Safely in <code>set -u</code> Scripts</h3>
+<p>Install <strong>QNX SDP 8.0</strong> into <code>~/qnx800</code> via QNX Software Center. Wrap <code>qnxsdp-env.sh</code> in <code>set +u</code> / <code>set -u</code> when using strict Bash modes, and verify <code>qcc 12.2.0</code> targets both <code>x86_64</code> and <code>aarch64le</code>:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-kw">set</span> +u
+<span class="tok-kw">source</span> ~/qnx800/qnxsdp-env.sh
+<span class="tok-kw">set</span> -u
+
+<span class="tok-kw">qcc</span> -V</code></pre></div>
+<aside class="callout callout-warning">  <div class="callout-title">Never Overwrite <code>QNX_HOST</code> in SSH/SCP Scripts!</div>  <p>Sourcing <code>qnxsdp-env.sh</code> exports <code>QNX_HOST=/home/&lt;user&gt;/qnx800/host/linux/x86_64</code> (<code>qcc</code> uses <code>QNX_HOST</code> to locate compiler binaries). Never name your SSH target IP variable <code>QNX_HOST</code>! Always use <code>TARGET_HOST=127.0.0.1</code> and <code>TARGET_PORT=2222</code>.</p></aside>
+<h3 id="3-boot-the-multi-port-qnx-8-0-x86-64-qemu-target">3. Boot the Multi-Port QNX 8.0 <code>x86_64</code> QEMU Target</h3>
+<p>Run the environment checker and QEMU launcher. <code>scripts/start_qemu.sh</code> builds a 2-vCPU instrumented QNX 8.0 image (<code>procnto-smp-instr</code>) via <code>mkqnximage</code> if needed and boots <code>qemu-system-x86_64 -enable-kvm</code> with port forwards for SSH (<code>2222</code>), the <code>500 Hz</code> Physical AI controller (<code>5555</code>), and live telemetry (<code>8787</code>):</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code>./scripts/check_env.sh
+./scripts/start_qemu.sh
+<span class="tok-kw">ssh</span> -p 2222 root@127.0.0.1 <span class="tok-string">&quot;uname -a&quot;</span></code></pre></div>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-2-setting-up-wsl2-qnx-sdp-8-0-qemu-tar" onclick="toggleStep('step-2-setting-up-wsl2-qnx-sdp-8-0-qemu-tar')"><span class="check-icon">✓</span> Mark Step 2 Complete</button></div></article>
+
+      <article class="step-card" id="step-3-dual-tier-priority-aware-page-store-">  <div class="step-header">    <div class="step-badge">3</div>    <h2>Dual-Tier Priority-Aware Page Store &amp; <code>&lt;100 us</code> CoW Snapshots</h2>    <span class="step-time">9 min</span>  </div>  <h3 id="1-wire-protocol-devctl-h-control-commands-include-zram-protocol-h">1. Wire Protocol &amp; <code>&lt;devctl.h&gt;</code> Control Commands (<code>include/zram_protocol.h</code>)</h3>
+<p><code>dev-zram</code> v2 tracks five per-page compression states (<code>free</code>, <code>zero</code>, <code>compressed</code> LZ4, <code>raw</code>, and <code>zstd</code>) and exposes six strongly-typed <code>&lt;devctl.h&gt;</code> commands over QNX IPC:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">C11 · QNX SDP 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-preproc">#include</span> &lt;stdint.h&gt;
+<span class="tok-preproc">#ifdef</span> <span class="tok-qnx">__QNX__</span>
+<span class="tok-preproc">#include</span> &lt;<span class="tok-qnx">devctl</span>.h&gt;
+<span class="tok-preproc">#endif</span>
+<span class="tok-preproc">
+#define</span> ZRAM_PAGE_SIZE           4096U
+<span class="tok-preproc">#define</span> ZRAM_RAW_FALLBACK_BYTES  4032U
+<span class="tok-preproc">#define</span> ZRAM_PAGEMAP_MAX_ENTRIES 256U
+
+<span class="tok-kw">typedef</span> <span class="tok-kw">enum</span> zram_page_state {
+    ZRAM_PAGE_FREE       = 0,
+    ZRAM_PAGE_ZERO       = 1, <span class="tok-comment">/* All-zero 4 KiB page: 0 heap bytes allocated   */</span>
+    ZRAM_PAGE_COMPRESSED = 2, <span class="tok-comment">/* Real-time LZ4 fast-path payload (&lt; 4032 B)    */</span>
+    ZRAM_PAGE_RAW        = 3, <span class="tok-comment">/* Uncompressed 4096 B cap (high-entropy stream) */</span>
+    <span class="tok-qnx">ZRAM_PAGE_ZSTD</span>       = 4  <span class="tok-comment">/* Idle background libzstd level-3 compacted     */</span>
+} zram_page_state_t;
+<span class="tok-preproc">
+#ifdef</span> <span class="tok-qnx">__QNX__</span>
+<span class="tok-kw">typedef</span> <span class="tok-kw">struct</span> zram_snap_info {
+    <span class="tok-kw">uint64_t</span> disksize_bytes;
+    <span class="tok-kw">uint64_t</span> pages_total;
+    <span class="tok-kw">uint64_t</span> pages_referenced;
+    <span class="tok-kw">uint64_t</span> snapshot_latency_us;
+    <span class="tok-kw">uint64_t</span> snapshot_generation;
+} zram_snap_info_t;
+<span class="tok-preproc">
+#define</span> ZRAM_DCMD_CLASS        _DCMD_MISC
+<span class="tok-preproc">#define</span> <span class="tok-qnx">DCMD_ZRAM_GET_STATS</span>    __DIOF(ZRAM_DCMD_CLASS,  0x40, zram_stats_t)
+<span class="tok-preproc">#define</span> <span class="tok-qnx">DCMD_ZRAM_RESET</span>        __DION(ZRAM_DCMD_CLASS,  0x41)
+<span class="tok-preproc">#define</span> <span class="tok-qnx">DCMD_ZRAM_DISCARD</span>      __DIOT(ZRAM_DCMD_CLASS,  0x42, zram_range_t)
+<span class="tok-preproc">#define</span> <span class="tok-qnx">DCMD_ZRAM_SET_MEMLIMIT</span> __DIOT(ZRAM_DCMD_CLASS,  0x43, <span class="tok-kw">uint64_t</span>)
+<span class="tok-preproc">#define</span> <span class="tok-qnx">DCMD_ZRAM_GET_PAGEMAP</span>  __DIOTF(ZRAM_DCMD_CLASS, 0x44, zram_pagemap_req_t)
+<span class="tok-preproc">#define</span> <span class="tok-qnx">DCMD_ZRAM_SNAPSHOT</span>     __DIOF(ZRAM_DCMD_CLASS,  0x45, zram_snap_info_t)
+<span class="tok-preproc">#define</span> DCMD_ZRAM_SNAPSHOT_NOW __DION(ZRAM_DCMD_CLASS,  0x45)
+<span class="tok-preproc">#endif</span></code></pre></div>
+<h3 id="2-priority-aware-real-time-fast-path-vs-idle-libzstd-compaction">2. Priority-Aware Real-Time Fast Path vs. Idle <code>libzstd</code> Compaction</h3>
+<p>In QNX OS 8.0, synchronous message passing (<code>MsgSendv</code>) delivers the calling client thread&#x27;s scheduling priority directly to the resource manager inside <code>ctp-&gt;info.priority</code>. <code>dev-zram</code> exploits this microkernel metadata to deliver <strong>both</strong> hard real-time write latency <strong>and</strong> deep archival compression ratios:</p>
+<ol><li>**Real-Time Callers (<code>ctp-&gt;info.priority &gt;= --rt-prio-cutoff</code>, default <code>15</code>):** A Priority-25 robotics control loop or <code>slog2</code> writer <em>always</em> executes the deterministic microsecond fast path (<code>64-bit Zero Scan -&gt; C11 LZ4 -&gt; 4096 B Raw Fallback</code>), incrementing <code>rt_fastpath_writes</code> and never invoking heavier entropy coding on the <code>MsgSendv</code> critical path.</li><li>**Background Idle <code>libzstd</code> Compactor (<code>--bg-zstd</code>, Priority <code>8</code>):** A low-priority housekeeping thread scans cold <code>ZRAM_PAGE_COMPRESSED</code> (LZ4) pages, retains a reference to the LZ4 blob, <strong>drops the stripe mutex</strong>, decompresses and re-compresses the page with QNX SDP 8.0&#x27;s native <code>libzstd</code> (<code>ZSTD_compress()</code> level 3), then re-locks and swaps the slot to <code>ZRAM_PAGE_ZSTD</code> only if Zstd saves <code>&gt;= 64</code> bytes <strong>and</strong> the slot still points at the same LZ4 blob (so a concurrent RT write always wins).</li><li>**64-Stripe <code>PTHREAD_PRIO_INHERIT</code> Mutexes:** Every lock stripe is initialized with <code>pthread_mutexattr_setprotocol(&amp;attr, PTHREAD_PRIO_INHERIT)</code> under <code>#ifdef __QNX__</code>, ensuring that if a Priority-25 thread touches a stripe momentarily held by the Priority-8 compactor during pointer swap, <code>procnto</code> immediately boosts the holder to Priority 25.</li></ol>
+<h3 id="3-sub-100-microsecond-zero-copy-copy-on-write-snapshots-dcmd-zram-snapshot">3. Sub-100 Microsecond Zero-Copy Copy-on-Write Snapshots (<code>DCMD_ZRAM_SNAPSHOT</code>)</h3>
+<p>When a robot arm detects a collision or an automotive ADAS node triggers an incident event, copying <code>16–32 MiB</code> of ring buffers to flash takes tens of milliseconds — far too slow when power may drop or control loops must stay active.</p>
+<p>In <code>src/zram_store.c</code>, every compressed/raw page buffer carries a reference count (<code>refcount</code>). Calling <code>devctl(fd, DCMD_ZRAM_SNAPSHOT, ...)</code> (or <code>zramctl snapshot /dev/zram0</code>):</p>
+<ul><li>Atomically clones the compact 4 KiB page-slot metadata table and increments buffer <code>refcount</code>s in **<code>&lt;100 microseconds</code><strong> with </strong>zero payload byte copying**!</li><li>Immediately exposes a frozen, byte-exact read-only snapshot at **<code>/dev/zram0.snap</code>**.</li><li>Any subsequent writes to live <code>/dev/zram0</code> allocate a fresh buffer and decrement the shared <code>refcount</code> (<code>snapshot_cow_faults++</code>), keeping <code>/dev/zram0.snap</code> 100% immutable for forensic inspection or trajectory replay.</li></ul>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-3-dual-tier-priority-aware-page-store-" onclick="toggleStep('step-3-dual-tier-priority-aware-page-store-')"><span class="check-icon">✓</span> Mark Step 3 Complete</button></div></article>
+
+      <article class="step-card" id="step-4-mounting-qnx-s-power-safe-filesystem">  <div class="step-header">    <div class="step-badge">4</div>    <h2>Mounting QNX&#x27;s Power-Safe Filesystem (<code>fs-qnx6.so</code> on <code>/mnt/zram</code>)</h2>    <span class="step-time">8 min</span>  </div>  <p>Exposing raw <code>pread()</code>/<code>pwrite()</code> on <code>/dev/zram0</code> is great for custom daemons, but legacy applications expect a real POSIX directory tree (<code>/mnt/zram</code>) backed by QNX&#x27;s transactionally power-safe **<code>fs-qnx6.so</code><strong> filesystem via </strong><code>devb-loopback</code>**.</p>
+<p>Getting <code>devb-loopback</code> + <code>io-blk.so</code> + <code>mkqnx6fs</code> + <code>fs-qnx6.so</code> to mount cleanly atop a custom user-space Resource Manager on QNX OS 8.0 requires solving **four subtle QNX <code>io-blk</code> contracts** in <code>src/dev_zram.c</code>:</p>
+<ol><li>**<code>IOFUNC_PC_SYNC_IO</code> &amp; <code>io_sync</code> Handler:** <code>devb-loopback</code>&#x27;s <code>setupfd()</code> checks <code>fpathconf(_PC_SYNC_IO)</code> and issues <code>fsync()</code>. Setting <code>block_node.mount.conf = IOFUNC_PC_SYNC_IO</code> and registering <code>io_funcs.sync = zram_io_sync</code> (returning <code>EOK</code>) prevents <code>setupfd()</code> from rejecting the backing store with <code>EINVAL</code> or falling back to read-only.</li><li>**The <code>S_IFREG</code> vs. <code>S_IFBLK</code> <code>st_size &gt;&gt; 9</code> Geometry Trap:** When <code>devb-loopback</code> attaches to a file path (<code>fd=/dev/zram0</code>), it inspects <code>fstat()</code>. By exposing <code>S_IFREG | 0660</code> with <code>attr.nbytes = disksize_bytes</code>, <code>mount.blocksize = 4096</code>, logical <code>st_blocks = disksize_bytes / 512</code> (never compressed bytes!), and handling <code>&lt;sys/dcmd_cam.h&gt;</code>&#x27;s <code>DCMD_CAM_DEVINFO</code> (<code>DEV_NON_ROTATING</code>, 4096-byte sectors), <code>mkqnx6fs</code> and <code>io-blk.so</code> compute exact logical disk geometry every time.</li><li><strong>512-Byte Boot Probe &amp; Arbitrary Multi-IOV Scatter-Gather Transfers:</strong> <code>io-blk.so</code> probes sector 0 with a 512-byte <code>_IO_XTYPE_OFFSET</code> <code>pread(fd, buf, 512, 0)</code> and later issues large multi-part <code>MsgSendv</code> scatter-gather flushes (<code>512 KiB+</code>). Looping <code>resmgr_msgread()</code> and <code>resmgr_msgwrite()</code> in chunks removes any fixed message-buffer ceiling.</li><li>**Concurrent Open Share Mode (<code>SH_DENYNO</code> / <code>denyno</code>):** Supporting concurrent <code>SH_DENYNO</code> opens alongside <code>/dev/zram0.stats</code> and <code>/dev/zram0.snap</code> lets operators run <code>zramctl status /dev/zram0</code> and <code>zramctl snapshot /dev/zram0</code> live without hitting <code>EBUSY</code> while <code>/mnt/zram</code> is actively mounted!</li></ol>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Shell · QNX Target</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-comment"># Inside QNX OS 8.0: attach devb-loopback, format QNX6, and mount /mnt/zram</span>
+devb-loopback blk cache=512k,vnode=256,ncache=256,delwri=0 \
+  loopback nio=0,denyno,blksz=4096,fd=/dev/zram0 &amp;
+mkqnx6fs -q /dev/lo0
+mount -t qnx6 /dev/lo0 /mnt/zram</code></pre></div>
+<aside class="callout callout-warning">  <div class="callout-title">No <code>mkdir</code> Needed (or Possible) on a Read-Only IFS Root</div>  <p>On <code>mkqnximage</code> QEMU targets the root filesystem is a read-only IFS, so <code>mkdir /mnt/zram</code> fails with <code>ENOSYS</code>. You don&#x27;t need it: QNX mountpoints live in the process manager&#x27;s pathname space, so <code>mount -t qnx6 /dev/lo0 /mnt/zram</code> creates <code>/mnt/zram</code> directly.</p></aside>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-4-mounting-qnx-s-power-safe-filesystem" onclick="toggleStep('step-4-mounting-qnx-s-power-safe-filesystem')"><span class="check-icon">✓</span> Mark Step 4 Complete</button></div></article>
+
+      <article class="step-card" id="step-5-host-testing-dual-architecture-cross">  <div class="step-header">    <div class="step-badge">5</div>    <h2>Host Testing &amp; Dual-Architecture Cross-Compilation (<code>qcc</code>)</h2>    <span class="step-time">5 min</span>  </div>  <h3 id="1-run-host-unit-zstd-compaction-cow-stress-tests-gcc">1. Run Host Unit, Zstd Compaction &amp; CoW Stress Tests (<code>gcc</code>)</h3>
+<p>Validate LZ4 + <code>libzstd</code> round-trip compression, 64-bit zero-page deduplication, unaligned cross-page Read-Modify-Write (<code>RMW</code>), <code>&lt;100 us</code> CoW snapshot immutability under concurrent mutation, <code>ENOSPC</code> memory caps, and multi-threaded stress on Linux before deploying to QNX:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-kw">make</span> test-host</code></pre></div>
+<h3 id="2-cross-compile-all-qnx-8-0-binaries-x86-64-aarch64le">2. Cross-Compile All QNX 8.0 Binaries (<code>x86_64</code> &amp; <code>aarch64le</code>)</h3>
+<p>Compile <code>dev-zram</code>, <code>zramctl</code>, <code>zram-bench</code>, and <code>qnx-arm-rt-ctrl</code> for both <code>x86_64</code> (QEMU / industrial x86 IPCs) and <code>aarch64le</code> (Raspberry Pi 4/5 &amp; automotive ARMv8 SoCs) using <code>qcc 12.2.0</code> (<code>-O2 -Wall -Wextra -Werror -std=gnu11</code>) linked against QNX SDP 8.0&#x27;s native <code>-lzstd</code>:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-kw">set</span> +u
+<span class="tok-kw">source</span> ~/qnx800/qnxsdp-env.sh
+<span class="tok-kw">set</span> -u
+
+<span class="tok-kw">make</span> qnx
+ls -lh build/x86_64/ build/aarch64le/</code></pre></div>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-5-host-testing-dual-architecture-cross" onclick="toggleStep('step-5-host-testing-dual-architecture-cross')"><span class="check-icon">✓</span> Mark Step 5 Complete</button></div></article>
+
+      <article class="step-card" id="step-6-live-qnx-8-0-qemu-benchmark-cow-snap">  <div class="step-header">    <div class="step-badge">6</div>    <h2>Live QNX 8.0 QEMU Benchmark, CoW Snapshot &amp; <code>/mnt/zram</code> Verification</h2>    <span class="step-time">7 min</span>  </div>  <p>Deploy all QNX 8.0 binaries to the live VM and run the automated end-to-end verification pipeline (<code>scripts/verify_qnx_qemu.sh</code>), which validates the 6-profile benchmark, <code>--bg-zstd</code> background compaction, <code>&lt;100 us</code> CoW snapshots, live <code>devb-loopback</code> + <code>fs-qnx6.so</code> <code>/mnt/zram</code> file integrity, and <code>tracelogger</code> kernel tracing:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code>./scripts/verify_qnx_qemu.sh</code></pre></div>
+<p>First, inspect the live QNX OS 8.0 target state (<code>examples/real_qnx8_qemu/uname_pidin.txt</code>) showing all three device nodes (<code>/dev/zram0</code>, <code>/dev/zram0.snap</code>, <code>/dev/zram0.stats</code>) and <code>dev-zram</code> (<code>pid 905239</code>) with its Priority-8 idle <code>libzstd</code> compactor thread (<code>tid 2</code> in <code>CONDVAR</code>) alongside four Priority-10 worker threads in <code>RECEIVE</code>:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Captured Output · QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code>$ uname -a
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+$ ls -la /dev/zram0*
+-rw-rw----  1 root root 33554432 2026-12-04 19:22 /dev/zram0
+-r--r--r--  1 root root 33554432 2026-12-04 19:22 /dev/zram0.snap
+-r--r--r--  1 root root      705 2026-12-04 19:22 /dev/zram0.stats
+
+$ pidin -p dev-zram
+     pid tid name                         prio STATE          Blocked
+  905239   1 tmp/dev-zram                  10r SIGWAITINFO
+  905239   2 tmp/dev-zram                   8r CONDVAR        (0x5df8e3b048)
+  905239   5 tmp/dev-zram                  10r RECEIVE        1
+  905239   6 tmp/dev-zram                  10r RECEIVE        1
+  905239   8 tmp/dev-zram                  10r RECEIVE        1
+  905239   9 tmp/dev-zram                  10r RECEIVE        1</code></pre></div>
+<p>Across all <strong>6 embedded QNX profiles</strong> (<code>zram_bench_report.json</code>), Priority-8 idle <code>libzstd</code> compaction (<code>896</code> Zstd pages, <code>944</code> background compactions) lifted effective compression to **<code>4.50x</code><strong> (</strong><code>77.19%</code> RAM saved**: <code>5,144,576 B</code> original → <code>1,142,033 B</code> compressed, <code>1,173,248 B</code> total RAM used), while <code>DCMD_ZRAM_SNAPSHOT</code> froze <code>/dev/zram0.snap</code> in **<code>34 us</code>** (<code>16</code> CoW faults verified byte-exact):</p>
+<div class="table-wrap"><table><thead><tr><th>QNX 8.0 Profile (<code>1,048,576 B</code> Input)</th><th>Fast-Path Stored</th><th>Fast-Path Ratio</th><th>Write (<code>MB/s</code>)</th><th>Read (<code>MB/s</code>)</th><th>Write <code>p50 / p99</code> (<code>us</code>)</th><th>Read <code>p50 / p99</code> (<code>us</code>)</th><th>CRC32</th></tr></thead><tbody><tr><td>**<code>zero_bss</code>** (Zeroed BSS &amp; Shmem)</td><td><code>0 B</code></td><td>**<code>4096.00x</code>**</td><td><code>60.34</code></td><td><code>49.66</code></td><td><code>28.11 / 489.55</code></td><td><code>30.55 / 540.76</code></td><td><code>PASSED</code></td></tr><tr><td>**<code>can_telemetry</code>** (CAN-FD Sensor Frames)</td><td><code>383,713 B</code></td><td>**<code>2.73x</code>**</td><td><code>43.26</code></td><td><code>54.17</code></td><td><code>39.47 / 563.38</code></td><td><code>28.62 / 487.84</code></td><td><code>PASSED</code></td></tr><tr><td>**<code>qnx_slog2</code>** (QNX <code>slog2</code> System Logs)</td><td><code>207,935 B</code></td><td>**<code>5.04x</code>**</td><td><code>42.48</code></td><td><code>56.92</code></td><td><code>70.42 / 545.91</code></td><td><code>28.34 / 582.27</code></td><td><code>PASSED</code></td></tr><tr><td>**<code>elf_binary</code>** (ELF64 Code &amp; RODATA)</td><td><code>502,652 B</code></td><td>**<code>2.09x</code>**</td><td><code>39.79</code></td><td><code>41.07</code></td><td><code>87.80 / 439.21</code></td><td><code>85.13 / 500.46</code></td><td><code>PASSED</code></td></tr><tr><td>**<code>random_entropy</code>** (Encrypted / RNG Stream)</td><td><code>1,048,576 B</code></td><td>**<code>1.00x</code>** (Raw)</td><td><code>65.33</code></td><td><code>55.29</code></td><td><code>28.27 / 430.49</code></td><td><code>32.10 / 412.75</code></td><td><code>PASSED</code></td></tr><tr><td>**<code>robot_episode</code>** (Physical AI 500Hz Episode)</td><td><code>400,774 B</code></td><td>**<code>2.62x</code>**</td><td><code>41.72</code></td><td><code>45.98</code></td><td><code>85.55 / 429.16</code></td><td><code>47.64 / 449.70</code></td><td><code>PASSED</code></td></tr></tbody></table></div>
+<p>And in <code>examples/real_qnx8_qemu/qnx6_mount_verify.txt</code>, mounting QNX&#x27;s power-safe <code>fs-qnx6.so</code> at <code>/mnt/zram</code>, writing multi-megabyte <code>slog2</code>, ELF, and ring-buffer files, verifying <code>cksum</code> CRC32s, and running <code>zramctl status /dev/zram0</code> concurrently (<code>SH_DENYNO</code>, zero <code>EBUSY</code>) achieved **<code>7.91x</code> compression (<code>87.22%</code> RAM saved)**:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Captured Output · QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code>$ devb-loopback blk cache=512k,vnode=256,ncache=256,delwri=0 loopback nio=0,denyno,blksz=4096,fd=/dev/zram0 &amp;
+$ mkqnx6fs -q /dev/lo0
+$ mount -t qnx6 /dev/lo0 /mnt/zram
+$ zramctl status /dev/zram0
+Original Data:      3.21 MiB (3366912 B)
+Compressed Data:    415.51 KiB (425485 B)
+Total RAM Used:     420.08 KiB (430160 B)
+Compression Ratio:  7.91x (RAM saved: 87.22%)</code></pre></div>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-6-live-qnx-8-0-qemu-benchmark-cow-snap" onclick="toggleStep('step-6-live-qnx-8-0-qemu-benchmark-cow-snap')"><span class="check-icon">✓</span> Mark Step 6 Complete</button></div></article>
+
+      <article class="step-card" id="step-7-live-physical-ai-6-axis-robot-arm-bl">  <div class="step-header">    <div class="step-badge">7</div>    <h2>Live Physical AI 6-Axis Robot Arm Black-Box Showcase</h2>    <span class="step-time">5 min</span>  </div>  <p>To demonstrate why priority-aware compressed RAM + <code>&lt;100 us</code> CoW snapshots matter for <strong>Physical AI and Embodied Robotics on QNX OS 8.0</strong>, <code>demos/physical_ai_arm/</code> pairs a 3D <strong>6-DOF articulated robot arm in MuJoCo</strong> (WSL2 <code>WSLg</code> 60 FPS interactive viewer or <code>--headless-verify</code>) with **<code>qnx-arm-rt-ctrl</code>** (<code>src/qnx_arm_rt_ctrl.c</code>) running inside QNX OS 8.0 QEMU at **<code>500 Hz</code> (<code>2,000 us</code> period, Priority 25 <code>SCHED_FIFO</code>)**:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-comment"># Headless deterministic 6.0s verification (3,000 frames @ 500 Hz + collision @ t=4.0s)</span>
+./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify
+
+<span class="tok-comment"># Interactive 60 FPS 3D MuJoCo viewer on Windows 11 WSLg (press Space/C to inject collision!)</span>
+./demos/physical_ai_arm/run_physical_ai_demo.sh</code></pre></div>
+<h3 id="closed-loop-real-time-flight-recorder-sequence">Closed-Loop Real-Time Flight Recorder Sequence</h3>
+<ol><li><strong>500 Hz Deterministic Control + Zero-Flash Recording:</strong> Every <code>2 ms</code>, MuJoCo sends joint positions <code>q[6]</code>, velocities <code>dq[6]</code>, and external contact torque over <code>TCP_NODELAY</code> (<code>:5555</code>) to QNX 8.0&#x27;s Priority-25 <code>qnx-arm-rt-ctrl</code>, which computes PD joint torques <code>tau[6]</code> and streams CRC32-protected binary + diagnostic episode frames into <code>/dev/zram0</code> via the RT LZ4 fast path (<code>0</code> bytes written to flash!).</li><li>**<code>&lt;1 ms</code> Active-Damping Collision Halt + <code>&lt;100 us</code> CoW Freeze:** At <code>t = 4.0 s</code> (when the arm contacts an obstacle and external torque exceeds threshold), <code>qnx-arm-rt-ctrl</code> commands an immediate zero-velocity damping halt in **<code>&lt;1 ms</code>** and invokes <code>devctl(zram_fd, DCMD_ZRAM_SNAPSHOT, ...)</code> in **<code>&lt;100 us</code>**, freezing the pre-collision 3-second (<code>1,500</code>-frame) black-box window inside <code>/dev/zram0.snap</code>.</li><li><strong>Byte-Exact Forensic Trajectory Replay:</strong> The client streams the frozen pre-collision frames straight out of <code>/dev/zram0.snap</code>, verifying every per-frame CRC32 checksum and replaying the exact 6-DOF motion leading up to impact!</li></ol>
+<h3 id="verified-live-qnx-8-0-closed-loop-telemetry-physical-ai-episode-report-json">Verified Live QNX 8.0 Closed-Loop Telemetry (<code>physical_ai_episode_report.json</code>)</h3>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th>Live QNX 8.0 QEMU Value</th><th>Verification Detail</th></tr></thead><tbody><tr><td><strong>QNX RT Control Loop</strong></td><td>**<code>500 Hz</code> (<code>3,000</code> frames / <code>6.0 s</code>)**</td><td><code>qnx-arm-rt-ctrl</code> (<code>SCHED_FIFO</code> prio 25, <code>ClockPeriod(250 us)</code>, <code>TIMER_ABSTIME</code> <code>2.000 ms</code> period)</td></tr><tr><td><strong>Wakeup Jitter &amp; Deadlines</strong></td><td>**<code>p50 = 351.3 us</code>, <code>p99 = 514.85 us</code>**</td><td><code>max = 859.7 us</code> against <code>2,000 us</code> budget — **<code>0</code> missed RT deadlines**</td></tr><tr><td><strong>Collision Halt Actuation</strong></td><td>**<code>393.55 us</code> (<code>&lt; 1 ms</code>)**</td><td>Full detect -&gt; active-damping compute -&gt; <code>dev-zram</code> write -&gt; CoW snapshot -&gt; TCP <code>send()</code> at <code>t = 4.0 s</code></td></tr><tr><td><strong>CoW Incident Snapshot</strong></td><td>**<code>76.0 us</code> (<code>&lt; 100 us</code>)**</td><td>Zero-copy <code>DCMD_ZRAM_SNAPSHOT</code> (<code>952</code> post-collision CoW page splits, <code>3,000</code> RT fast-path writes)</td></tr><tr><td><strong>Black-Box Compression &amp; Replay</strong></td><td>**<code>4.73x</code> (<code>0 B</code> Flash Writes)**</td><td><code>8,388,608 B</code> -&gt; <code>1,774,820 B</code> (<code>1,991</code> Zstd pages), **<code>1,500 / 1,500</code> <code>/dev/zram0.snap</code> frames CRC32-verified**</td></tr></tbody></table></div>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-7-live-physical-ai-6-axis-robot-arm-bl" onclick="toggleStep('step-7-live-physical-ai-6-axis-robot-arm-bl')"><span class="check-icon">✓</span> Mark Step 7 Complete</button></div></article>
+
+      <article class="step-card" id="step-8-kernel-trace-proof-tracelogger-dev-z">  <div class="step-header">    <div class="step-badge">8</div>    <h2>Kernel Trace Proof (<code>tracelogger</code>) &amp; <code>dev-zram Studio</code> Replay UI</h2>    <span class="step-time">3 min</span>  </div>  <h3 id="1-inspecting-real-procnto-smp-instr-microkernel-traces">1. Inspecting Real <code>procnto-smp-instr</code> Microkernel Traces</h3>
+<p>Inspect <code>examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt</code> (captured via <code>/system/bin/tracelogger -w -n 0 -F 2 -s 2 -f /dev/shmem/zram_trace.kev</code> and decoded with host <code>traceprinter</code>) to observe <code>dev-zram</code>&#x27;s <code>MSG_RECEIVEV</code>, <code>USREVENT</code> (<code>TraceEvent()</code>), and <code>MSG_REPLYV</code> kernel transitions across CPU cores:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code>head -n 45 examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt</code></pre></div>
+<p>Here is an authentic slice from <code>examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt</code> (<code>TRACEPRINTER version 1.02</code>, <code>TRACE_SYS_RELEASE:: 8.0.0</code>, <code>TRACE_CYCLES_PER_SEC:: 3477138303</code> / <code>3.477 GHz</code> TSC) showing <code>dev-zram</code> (<code>pid 905239</code>, worker thread <code>zram-worker</code>) recording caller priority inside its <code>USREVENT:EVENT:101</code> trace marker and replying <code>4096</code> bytes via <code>MSG_REPLYV/15</code>:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">QNX 8.0 traceprinter Output</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code>t:0x105b02799a CPU:00 PROCESS  :PROCCREATE_NAME  ppid:905238 pid:905239 name:tmp/dev-zram
+...
+t:0x105b4b67e9 CPU:01 USREVENT :EVENT:101        STR:&quot;zram read off=0xf000 len=4096 prio=10&quot;
+t:0x105b4b71d4 CPU:01 KER_CALL :MSG_REPLYV/15    rcvid:0x00000001 sparts:1 status:0x0000000000001000
+t:0x105b4b77a6 CPU:01 COMM     :REPLY_MESSAGE    tid:1 pid:8089625
+t:0x105b4b7fac CPU:01 KER_CALL :MSG_RECEIVEV/14  chid:0x00000001 rparts:1
+t:0x105b4b867f CPU:01 KER_EXIT :MSG_SENDV/11     status:4096
+t:0x105b4be7e1 CPU:00 PROCESS  :PROCTHREAD_NAME  pid:905239 tid:3 name:zram-worker</code></pre></div>
+<h3 id="2-exploring-page-compaction-6-dof-incident-replay-in-dev-zram-studio-web">2. Exploring Page Compaction &amp; 6-DOF Incident Replay in <code>dev-zram Studio</code> (<code>web/</code>)</h3>
+<p>Launch the upgraded <strong>React 19 + TypeScript + Vite 6 + Tailwind CSS 4</strong> telemetry studio:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-kw">cd</span> ~/projects/dev-zram/web
+<span class="tok-kw">npm</span> install
+<span class="tok-kw">npm</span> test
+<span class="tok-kw">npm</span> run build
+<span class="tok-kw">npm</span> run dev</code></pre></div>
+<p>Inside **<code>dev-zram Studio · QNX SDP 8.0</code>**, you can inspect:</p>
+<ul><li><strong>Dual-Tier 256-Page 4 KiB Heatmap:</strong> Color-coded across all 5 states (<code>zero</code> = cyan, <code>compressed</code> LZ4 = emerald, <code>zstd</code> compacted = violet, <code>raw</code> = amber, <code>free</code> = slate), plus <code>&lt;100 us</code> CoW snapshot and mounted <code>/mnt/zram</code> QNX6 verification badges.</li><li>**6-Profile Throughput &amp; <code>MsgSend</code> Latency Comparison:** Including the <code>robot_episode</code> (<em>Physical AI 500Hz Episode</em>) workload alongside <code>zero_bss</code>, <code>can_telemetry</code>, <code>qnx_slog2</code>, <code>elf_binary</code>, and <code>random_entropy</code>.</li><li><strong>Physical AI Incident Snapshot &amp; Trajectory Replay Panel:</strong> Scrub or play through the frozen <code>/dev/zram0.snap</code> pre-collision 6-DOF joint trajectories and external collision torque spike with live 6-joint angle gauges!</li></ul>
+<p>When finished testing on QEMU, shut down the background VM cleanly:</p>
+<div class="code-card">  <div class="code-header">    <span class="code-lang">Bash · WSL2 / QNX 8.0</span>    <button type="button" class="copy-btn" onclick="copyCodeBlock(this)" aria-label="Copy code to clipboard">      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>      <span class="copy-label">Copy code</span>    </button>  </div>  <pre><code><span class="tok-kw">cd</span> ~/projects/dev-zram
+./scripts/stop_qemu.sh</code></pre></div>
+<div class="step-footer"><button type="button" class="complete-btn" data-step="step-8-kernel-trace-proof-tracelogger-dev-z" onclick="toggleStep('step-8-kernel-trace-proof-tracelogger-dev-z')"><span class="check-icon">✓</span> Mark Step 8 Complete</button></div></article>
+    </main>
+  </div>
+
+  <footer>
+    Built for <strong>QNX OS 8.0</strong> (<code>dev-zram</code>) · Self-contained offline static HTML with <code>file://</code> clipboard support · MIT License
+  </footer>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'dev_zram_codelab_steps_v1';
+      const THEME_KEY = 'dev_zram_codelab_theme_v1';
+      const TOTAL_STEPS = 8;
+      let completed = {};
+
+      function safeGet(key) {
+        try { return window.localStorage.getItem(key); } catch (_) { return null; }
+      }
+      function safeSet(key, val) {
+        try { window.localStorage.setItem(key, val); } catch (_) {}
+      }
+
+      const savedTheme = safeGet(THEME_KEY);
+      if (savedTheme === 'light' || savedTheme === 'dark') {
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      }
+
+      const savedSteps = safeGet(STORAGE_KEY);
+      if (savedSteps) {
+        try { completed = JSON.parse(savedSteps) || {}; } catch (_) { completed = {}; }
+      }
+
+      function renderCompletion() {
+        let count = 0;
+        document.querySelectorAll('.complete-btn').forEach(function (btn) {
+          const id = btn.getAttribute('data-step');
+          const isDone = Boolean(completed[id]);
+          if (isDone) count += 1;
+          btn.classList.toggle('done', isDone);
+          const tocItem = document.querySelector('.toc-link[data-target="' + id + '"]');
+          if (tocItem) tocItem.classList.toggle('done', isDone);
+        });
+        const pill = document.getElementById('completionStatus');
+        if (pill) pill.textContent = count + ' / ' + TOTAL_STEPS + ' Steps Completed';
+      }
+
+      window.toggleStep = function (stepId) {
+        completed[stepId] = !completed[stepId];
+        safeSet(STORAGE_KEY, JSON.stringify(completed));
+        renderCompletion();
+      };
+
+      window.toggleTheme = function () {
+        const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+        const next = cur === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        safeSet(THEME_KEY, next);
+      };
+
+      // Copy code button with full file:// fallback via offscreen <textarea> + execCommand('copy')
+      window.copyCodeBlock = async function (btn) {
+        const card = btn.closest('.code-card');
+        const codeEl = card ? card.querySelector('pre code') : null;
+        if (!codeEl) return;
+        const rawText = codeEl.textContent || '';
+        let copied = false;
+
+        if (navigator.clipboard && window.isSecureContext) {
+          try {
+            await navigator.clipboard.writeText(rawText);
+            copied = true;
+          } catch (_) {
+            copied = false;
+          }
+        }
+
+        if (!copied) {
+          const ta = document.createElement('textarea');
+          ta.value = rawText;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '0';
+          ta.style.left = '-9999px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, rawText.length);
+          try {
+            copied = document.execCommand('copy');
+          } catch (_) {
+            copied = false;
+          }
+          document.body.removeChild(ta);
+        }
+
+        const label = btn.querySelector('.copy-label');
+        if (label) {
+          label.textContent = copied ? 'Copied!' : 'Select & Ctrl+C';
+        }
+        btn.classList.toggle('copied', copied);
+        setTimeout(function () {
+          if (label) label.textContent = 'Copy code';
+          btn.classList.remove('copied');
+        }, 1800);
+      };
+
+      const stepCards = Array.from(document.querySelectorAll('.step-card'));
+      const tocLinks = Array.from(document.querySelectorAll('.toc-link'));
+      const bar = document.getElementById('readProgress');
+
+      function onScroll() {
+        const doc = document.documentElement;
+        const max = doc.scrollHeight - doc.clientHeight;
+        const pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
+        if (bar) bar.style.width = pct.toFixed(1) + '%';
+
+        let currentId = stepCards.length ? stepCards[0].id : '';
+        const threshold = window.scrollY + 140;
+        for (let i = 0; i < stepCards.length; i++) {
+          if (stepCards[i].offsetTop <= threshold) {
+            currentId = stepCards[i].id;
+          }
+        }
+        tocLinks.forEach(function (lnk) {
+          lnk.classList.toggle('active', lnk.getAttribute('data-target') === currentId);
+        });
+      }
+
+      window.addEventListener('scroll', onScroll, { passive: true });
+      renderCompletion();
+      onScroll();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+build/
+web/node_modules/
+web/dist/
+demos/physical_ai_arm/.venv/
+.venv/
+datasets_cache/
+__pycache__/
+*.pyc
+*.kev
+*.o
+*.so
