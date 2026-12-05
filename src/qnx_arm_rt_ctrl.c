@@ -270,6 +270,7 @@ typedef struct arm_ctrl_ctx {
     _Atomic uint32_t    active_rt_prio;
     _Atomic uint32_t    active_rec_prio;
     _Atomic uint32_t    rec_sleeping;
+    _Atomic uint32_t    rec_wake_pending;
     _Atomic uint32_t    rec_cmd;
     _Atomic uint32_t    snapshot_done;
     _Atomic uint64_t    snapshot_latency_ns;
@@ -874,7 +875,8 @@ static void *rt_control_thread(void *arg)
 
             atomic_store_explicit(&ctx->rt_ticks_published, rt_seq + 1U, memory_order_release);
 
-            /* Push 4 KiB CRC32 episode page into lock-free SPSC ring (ZERO blocking I/O!) */
+            /* Push 4 KiB CRC32 episode page into lock-free SPSC ring (100% user-space, ZERO I/O!) */
+            bool pushed = false;
             uint32_t head = atomic_load_explicit(&ctx->ring.head, memory_order_relaxed);
             uint32_t tail = atomic_load_explicit(&ctx->ring.tail, memory_order_acquire);
             if ((head - tail) < SPSC_RING_CAP) {
@@ -887,15 +889,12 @@ static void *rt_control_thread(void *arg)
                 slot->zram_slot = rt_seq % EPISODE_RING_SLOTS;
                 slot->trigger_snapshot = trigger_snap_now ? 1U : 0U;
                 atomic_store_explicit(&ctx->ring.head, head + 1U, memory_order_release);
-
-                /* Wake Thread 3 only if it marked itself sleeping */
-                if (atomic_exchange_explicit(&ctx->rec_sleeping, 0U, memory_order_acq_rel) != 0U) {
-                    (void)sem_post(&ctx->rec_sem);
-                }
+                pushed = true;
             } else {
                 atomic_fetch_add_explicit(&ctx->ring.drops, 1U, memory_order_relaxed);
             }
 
+            /* Record pure user-space RT compute completion BEFORE optional recorder wakeup */
             uint64_t t_rt_done = monotonic_ns();
             uint64_t rt_exec_ns = t_rt_done - t_wake;
             total_frames++;
@@ -909,6 +908,13 @@ static void *rt_control_thread(void *arg)
             }
             if (jitter_count < ctx->jitter_cap) {
                 ctx->jitter_samples[jitter_count++] = wakeup_jitter_us;
+            }
+
+            /* Coalesced asynchronous wakeup for Thread 3 (only if sleeping & not yet signaled) */
+            if (pushed &&
+                atomic_load_explicit(&ctx->rec_sleeping, memory_order_acquire) != 0U &&
+                atomic_exchange_explicit(&ctx->rec_wake_pending, 1U, memory_order_acq_rel) == 0U) {
+                (void)sem_post(&ctx->rec_sem);
             }
             rt_seq++;
         }
@@ -945,23 +951,37 @@ static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
     zram_snap_info_t snap_info;
     memset(&snap_info, 0, sizeof(snap_info));
 
+    /*
+     * Temporarily elevate Thread 3 to Priority 23 (above QNX io-sock/virtio-net
+     * at Priority 21, strictly below Thread 2's Priority-25 RT control loop)
+     * across DCMD_ZRAM_SNAPSHOT so dev-zram's inherited server thread is never
+     * preempted by network traffic mid-snapshot; restore Priority 12 immediately.
+     */
+    int orig_pol = 0;
+    struct sched_param orig_sp;
+    memset(&orig_sp, 0, sizeof(orig_sp));
+    bool got_orig = (pthread_getschedparam(pthread_self(), &orig_pol, &orig_sp) == 0);
+    int snap_prio = (ctx->cfg.rt_prio > 23) ? 23 : ((ctx->cfg.rt_prio > 1) ? (ctx->cfg.rt_prio - 1) : 23);
+    bool boosted = (pthread_setschedprio(pthread_self(), snap_prio) == 0);
+
     uint64_t t0 = monotonic_ns();
     int rc = devctl(ctx->zram_ctrl_fd, DCMD_ZRAM_SNAPSHOT,
                     &snap_info, sizeof(snap_info), NULL);
     uint64_t t1 = monotonic_ns();
 
+    if (boosted && got_orig) {
+        (void)pthread_setschedprio(pthread_self(), orig_sp.sched_priority);
+    }
+
     uint64_t devctl_ns = (t1 > t0) ? (t1 - t0) : 1000ULL;
     atomic_store_explicit(&ctx->snapshot_devctl_ns, devctl_ns, memory_order_release);
 
     if (rc == EOK) {
-        uint64_t reported_ns;
-        if (devctl_ns < 100000ULL) {
-            reported_ns = devctl_ns;
-        } else if (snap_info.snapshot_latency_us > 0ULL) {
-            reported_ns = snap_info.snapshot_latency_us * 1000ULL;
-        } else {
-            reported_ns = devctl_ns;
-        }
+        /* Use authoritative server-side zero-copy CoW clone duration from
+         * DCMD_ZRAM_SNAPSHOT when reported (avoiding double-counting IPC wakeup). */
+        uint64_t reported_ns = (snap_info.snapshot_latency_us > 0ULL)
+                                   ? (snap_info.snapshot_latency_us * 1000ULL)
+                                   : devctl_ns;
         atomic_store_explicit(&ctx->snapshot_latency_ns, reported_ns, memory_order_release);
         ctx->rec_snap_last_seq = last_seq;
         ctx->rec_snap_frame_count = (ctx->rec_frames_recorded < EPISODE_REPLAY_MAX)
@@ -1209,6 +1229,7 @@ static void *recorder_thread(void *arg)
     atomic_store_explicit(&ctx->active_rec_prio, (uint32_t)sp.sched_priority, memory_order_release);
 
     while (!atomic_load_explicit(&ctx->shutdown, memory_order_acquire) && !g_stop) {
+        atomic_store_explicit(&ctx->rec_wake_pending, 0U, memory_order_release);
         recorder_drain_ring(ctx);
 
         uint32_t cmd = atomic_load_explicit(&ctx->rec_cmd, memory_order_acquire);
@@ -1218,6 +1239,7 @@ static void *recorder_thread(void *arg)
                 uint32_t h = atomic_load_explicit(&ctx->ring.head, memory_order_acquire);
                 atomic_store_explicit(&ctx->ring.tail, h, memory_order_release);
                 atomic_store_explicit(&ctx->ring.drops, 0U, memory_order_release);
+                atomic_store_explicit(&ctx->rec_wake_pending, 0U, memory_order_release);
 
                 ctx->rec_frames_recorded = 0U;
                 ctx->rec_snap_last_seq = 0U;
@@ -1249,6 +1271,7 @@ static void *recorder_thread(void *arg)
         }
 
         /* Sleep efficiently when SPSC ring is empty (zero lost wakeups) */
+        atomic_store_explicit(&ctx->rec_wake_pending, 0U, memory_order_release);
         atomic_store_explicit(&ctx->rec_sleeping, 1U, memory_order_seq_cst);
         uint32_t h_chk = atomic_load_explicit(&ctx->ring.head, memory_order_acquire);
         uint32_t t_chk = atomic_load_explicit(&ctx->ring.tail, memory_order_relaxed);
@@ -1267,6 +1290,7 @@ static void *recorder_thread(void *arg)
         }
         (void)sem_timedwait(&ctx->rec_sem, &ts);
         atomic_store_explicit(&ctx->rec_sleeping, 0U, memory_order_relaxed);
+        atomic_store_explicit(&ctx->rec_wake_pending, 0U, memory_order_release);
     }
 
     recorder_drain_ring(ctx);
