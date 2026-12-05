@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define ZRAM_NUM_LOCK_STRIPES 64U
+#define ZRAM_NUM_LOCK_STRIPES 16U
 
 typedef struct zram_store zram_store_t;
 

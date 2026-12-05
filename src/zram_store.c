@@ -78,10 +78,12 @@ struct zram_store {
     uint64_t        pages_zstd;
 
     uint32_t        compact_cursor;
+    uint32_t        snap_high_water;
     bool            snapshot_active;
     uint64_t        snapshot_latency_us;
     uint64_t        snapshot_generation;
 
+    _Atomic uint32_t     high_water_pages;
     atomic_bool          snap_in_progress;
     atomic_uint_fast64_t last_fg_write_ns;
     atomic_uint_fast64_t read_ops;
@@ -245,6 +247,7 @@ int zram_store_create(uint64_t disksize_bytes, uint64_t mem_limit_bytes,
         initialized_stripes++;
     }
 
+    atomic_init(&st->high_water_pages, 0U);
     atomic_init(&st->snap_in_progress, false);
     atomic_init(&st->last_fg_write_ns, 0ULL);
     atomic_init(&st->read_ops, 0ULL);
@@ -578,6 +581,17 @@ int zram_store_read_snapshot(zram_store_t *store, uint64_t offset,
     return zram_read_table(store, true, offset, len == 0U ? buf : buf, len, bytes_read_out);
 }
 
+static inline void zram_raise_high_water(zram_store_t *store, uint32_t end_page)
+{
+    uint32_t cur = (uint32_t)atomic_load_explicit(&store->high_water_pages,
+                                                  memory_order_relaxed);
+    while (end_page > cur &&
+           !atomic_compare_exchange_weak_explicit(
+               &store->high_water_pages, &cur, end_page,
+               memory_order_relaxed, memory_order_relaxed)) {
+    }
+}
+
 int zram_store_write_prio(zram_store_t *store, uint64_t offset,
                           const void *buf, size_t len, bool is_rt_fastpath,
                           size_t *bytes_written_out)
@@ -642,6 +656,10 @@ int zram_store_write_prio(zram_store_t *store, uint64_t offset,
         pthread_mutex_unlock(stripe);
 
         if (rc != 0) {
+            if (done > 0U) {
+                uint32_t end_p = (uint32_t)(((offset + done - 1ULL) >> ZRAM_PAGE_SHIFT) + 1ULL);
+                zram_raise_high_water(store, end_p);
+            }
             if (bytes_written_out != NULL) {
                 *bytes_written_out = done;
             }
@@ -652,6 +670,11 @@ int zram_store_write_prio(zram_store_t *store, uint64_t offset,
         cur_off += chunk;
         rem -= chunk;
         done += chunk;
+    }
+
+    if (done > 0U) {
+        uint32_t end_p = (uint32_t)(((offset + done - 1ULL) >> ZRAM_PAGE_SHIFT) + 1ULL);
+        zram_raise_high_water(store, end_p);
     }
 
     atomic_fetch_add_explicit(&store->write_ops, 1ULL, memory_order_relaxed);
@@ -777,8 +800,15 @@ int zram_store_snapshot(zram_store_t *store, zram_snap_info_t *out_info)
 
     uint64_t pages_ref = 0ULL;
     const uint64_t total = store->pages_total;
+    uint32_t live_hw = (uint32_t)atomic_load_explicit(&store->high_water_pages,
+                                                      memory_order_relaxed);
+    uint32_t scan_limit = (live_hw > store->snap_high_water)
+                        ? live_hw : store->snap_high_water;
+    if ((uint64_t)scan_limit > total) {
+        scan_limit = (uint32_t)total;
+    }
 
-    for (uint64_t p = 0; p < total; ++p) {
+    for (uint32_t p = 0U; p < scan_limit; ++p) {
         zram_blob_t *prev_snap_blob = store->snap_slots[p].blob;
         zram_slot_t cur = store->slots[p];
         if (cur.blob != NULL) {
@@ -793,6 +823,7 @@ int zram_store_snapshot(zram_store_t *store, zram_snap_info_t *out_info)
             zram_blob_release(store, prev_snap_blob, true);
         }
     }
+    store->snap_high_water = live_hw;
 
     uint64_t elapsed_ns = store_monotonic_ns() - t0;
     uint64_t lat_us = (elapsed_ns + 999ULL) / 1000ULL;
@@ -856,7 +887,14 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         }
     }
 
-    uint64_t total = store->pages_total;
+    uint64_t total = (uint64_t)atomic_load_explicit(&store->high_water_pages,
+                                                    memory_order_relaxed);
+    if (total == 0ULL) {
+        return 0;
+    }
+    if (total > store->pages_total) {
+        total = store->pages_total;
+    }
     if (max_pages == 0U || (uint64_t)max_pages > total) {
         max_pages = (uint32_t)total;
     }
@@ -992,7 +1030,15 @@ int zram_store_reset(zram_store_t *store)
     }
     pthread_mutex_lock(&store->acct_lock);
 
-    for (uint64_t p = 0; p < store->pages_total; ++p) {
+    uint32_t live_hw = (uint32_t)atomic_load_explicit(&store->high_water_pages,
+                                                      memory_order_relaxed);
+    uint32_t reset_limit = (live_hw > store->snap_high_water)
+                         ? live_hw : store->snap_high_water;
+    if ((uint64_t)reset_limit > store->pages_total) {
+        reset_limit = (uint32_t)store->pages_total;
+    }
+
+    for (uint32_t p = 0U; p < reset_limit; ++p) {
         zram_blob_release(store, store->slots[p].blob, true);
         memset(&store->slots[p], 0, sizeof(store->slots[p]));
 
@@ -1009,6 +1055,8 @@ int zram_store_reset(zram_store_t *store)
     store->pages_raw = 0ULL;
     store->pages_zstd = 0ULL;
     store->compact_cursor = 0U;
+    store->snap_high_water = 0U;
+    atomic_store_explicit(&store->high_water_pages, 0U, memory_order_relaxed);
     store->snapshot_active = false;
     store->snapshot_latency_us = 0ULL;
 
