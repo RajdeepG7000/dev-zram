@@ -286,7 +286,7 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
             {summary.snapshot_latency_us.toFixed(1)} µs
           </div>
           <div className="text-[10px] font-mono text-violet-200/80">
-            {summary.snapshot_latency_us < 100 ? '< 100 µs zero-copy' : 'DCMD_ZRAM_SNAPSHOT'}
+            {summary.snapshot_latency_us < 50 ? '< 50 µs worst-case (1–46 µs)' : 'DCMD_ZRAM_SNAPSHOT'}
           </div>
         </div>
 

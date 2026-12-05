@@ -1,0 +1,96 @@
+{
+  "measured_on": "QNX 8.0 QEMU + KVM",
+  "comparison": "Plain Uncompressed QNX devb-ram (16 MiB) vs Compressed Zero-Malloc dev-zram (16 MiB)",
+  "physical_ram_reservation_bytes": 16777216,
+  "physical_ram_reservation_mib": 16.0,
+  "drivers": {
+    "devb_ram": "devb-ram blk cache=512k,delwri=0 ram capacity=32768 (/dev/hd1)",
+    "dev_zram": "dev-zram --device /dev/zram0 --size 128M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1"
+  },
+  "workloads": {
+    "qnx_slog2": {
+      "workload": "qnx_slog2",
+      "description": "Live QNX 8.0 slog2info structured system log stream (4 KiB pages)",
+      "throughput_8mib": {
+        "devb_ram": {
+          "device": "/dev/hd1",
+          "write_mb_s": 104.87,
+          "read_mb_s": 137.39,
+          "p50_write_us": 30.91,
+          "p99_write_us": 153.86,
+          "p50_read_us": 24.46,
+          "p99_read_us": 101.58,
+          "crc32_ok": true
+        },
+        "dev_zram": {
+          "device": "/dev/zram0",
+          "write_mb_s": 111.57,
+          "read_mb_s": 119.85,
+          "p50_write_us": 30.08,
+          "p99_write_us": 138.33,
+          "p50_read_us": 27.67,
+          "p99_read_us": 144.8,
+          "crc32_ok": true
+        },
+        "write_throughput_delta_pct": 6.39,
+        "read_throughput_delta_pct": -12.77
+      },
+      "capacity_in_16mib_ram": {
+        "reserved_physical_ram_mib": 16.0,
+        "devb_ram_logical_bytes": 16777216,
+        "devb_ram_logical_mib": 16.0,
+        "devb_ram_stop_errno": 6,
+        "dev_zram_logical_bytes": 48906240,
+        "dev_zram_logical_mib": 46.64,
+        "dev_zram_enospc_hit": true,
+        "dev_zram_stop_errno": 28,
+        "capacity_multiplier": 2.92,
+        "zram_slab_arena_bytes": 16777216,
+        "zram_slab_used_bytes_at_enospc": 16772523,
+        "zram_runtime_malloc_calls": 0
+      }
+    },
+    "qnx_mixed_telemetry_elf": {
+      "workload": "qnx_mixed_telemetry_elf",
+      "description": "Mixed live QNX 8.0 slog2 + decoded kernel trace + procnto-smp-instr ELF binary",
+      "throughput_8mib": {
+        "devb_ram": {
+          "device": "/dev/hd1",
+          "write_mb_s": 113.57,
+          "read_mb_s": 137.25,
+          "p50_write_us": 29.47,
+          "p99_write_us": 113.24,
+          "p50_read_us": 24.98,
+          "p99_read_us": 97.95,
+          "crc32_ok": true
+        },
+        "dev_zram": {
+          "device": "/dev/zram0",
+          "write_mb_s": 90.7,
+          "read_mb_s": 122.86,
+          "p50_write_us": 36.59,
+          "p99_write_us": 193.51,
+          "p50_read_us": 30.08,
+          "p99_read_us": 121.65,
+          "crc32_ok": true
+        },
+        "write_throughput_delta_pct": -20.14,
+        "read_throughput_delta_pct": -10.48
+      },
+      "capacity_in_16mib_ram": {
+        "reserved_physical_ram_mib": 16.0,
+        "devb_ram_logical_bytes": 16777216,
+        "devb_ram_logical_mib": 16.0,
+        "devb_ram_stop_errno": 6,
+        "dev_zram_logical_bytes": 28442624,
+        "dev_zram_logical_mib": 27.12,
+        "dev_zram_enospc_hit": true,
+        "dev_zram_stop_errno": 28,
+        "capacity_multiplier": 1.7,
+        "zram_slab_arena_bytes": 16777216,
+        "zram_slab_used_bytes_at_enospc": 16765215,
+        "zram_runtime_malloc_calls": 0
+      }
+    }
+  }
+}

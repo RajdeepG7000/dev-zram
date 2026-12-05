@@ -4,6 +4,10 @@ import type {
   RealDataCategoryEntry,
   RealDataFileEntry,
   RealDataOverall,
+  BaselineVsDevbRamReport,
+  CrashIsolationReport,
+  ParsedBaselineDataset,
+  ParsedCrashIsolationDataset,
   ParsedRtIsolationDataset,
   RtIsolationAbReport,
   RtIsolationCondition,
@@ -390,4 +394,56 @@ export function parseRtIsolationReport(
   };
 
   return { report, sourceName };
+}
+
+export function isBaselineVsDevbRamReportJson(rawContent: string): boolean {
+  const trimmed = rawContent.trim();
+  if (!trimmed.startsWith('{')) return false;
+  try {
+    const obj: unknown = JSON.parse(trimmed);
+    if (!isRecord(obj)) return false;
+    return isRecord(obj.workloads) && isRecord(obj.drivers);
+  } catch {
+    return false;
+  }
+}
+
+export function parseBaselineVsDevbRamReport(
+  rawContent: string,
+  sourceName = 'real_qnx8_baseline_vs_devbram_report.json'
+): ParsedBaselineDataset {
+  const parsed: unknown = JSON.parse(rawContent.trim());
+  if (!isRecord(parsed) || !isRecord(parsed.workloads) || !isRecord(parsed.drivers)) {
+    throw new Error('Invalid baseline_vs_devbram_report.json structure.');
+  }
+  return {
+    report: parsed as unknown as BaselineVsDevbRamReport,
+    sourceName,
+  };
+}
+
+export function isCrashIsolationReportJson(rawContent: string): boolean {
+  const trimmed = rawContent.trim();
+  if (!trimmed.startsWith('{')) return false;
+  try {
+    const obj: unknown = JSON.parse(trimmed);
+    if (!isRecord(obj)) return false;
+    return isRecord(obj.fault_injection) && isRecord(obj.rt_control_loop_impact);
+  } catch {
+    return false;
+  }
+}
+
+export function parseCrashIsolationReport(
+  rawContent: string,
+  sourceName = 'real_qnx8_crash_isolation_report.json'
+): ParsedCrashIsolationDataset {
+  const parsed: unknown = JSON.parse(rawContent.trim());
+  if (!isRecord(parsed) || !isRecord(parsed.fault_injection) || !isRecord(parsed.rt_control_loop_impact)) {
+    throw new Error('Invalid crash_isolation_report.json structure.');
+  }
+  return {
+    report: parsed as unknown as CrashIsolationReport,
+    sourceName,
+  };
 }

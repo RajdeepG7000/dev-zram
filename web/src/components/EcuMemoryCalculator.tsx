@@ -120,8 +120,7 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Project physical DRAM savings from <code className="text-slate-300">32 MB</code> to{' '}
-            <code className="text-slate-300">2 GB</code> using real-data QNX 8.0 QEMU + KVM compression ratios (not synthetic stress patterns).
+            Because <code className="text-slate-200">dev-zram</code> pre-allocates its fixed <code className="text-slate-200">mmap</code> arena upfront (like <code className="text-slate-200">devb-ram</code>), project <strong className="text-slate-200">Effective Capacity per Reserved MiB</strong> (and smaller upfront RAM carve-out needed) across <code className="text-slate-300">32 MB</code>–<code className="text-slate-300">2 GB</code> using real QNX 8.0 QEMU + KVM ratios.
           </p>
         </div>
 
@@ -271,19 +270,19 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3.5">
                 <div className="text-[11px] font-medium text-emerald-200/80">
-                  Projected DRAM Saved
+                  Upfront Carve-Out Avoided
                 </div>
                 <div className="mt-1 text-2xl font-bold font-mono text-emerald-400">
                   {result.dramSavedMb.toFixed(1)} MB
                 </div>
                 <div className="mt-0.5 text-xs font-mono text-emerald-300/90">
-                  {result.dramSavedPct.toFixed(1)}% DRAM Reduction
+                  {result.dramSavedPct.toFixed(1)}% Smaller Arena vs Uncompressed
                 </div>
               </div>
 
               <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
                 <div className="text-[11px] font-medium text-slate-400">
-                  Physical DRAM Required
+                  Reserved Arena Needed
                 </div>
                 <div className="mt-1 text-xl font-bold font-mono text-slate-100">
                   {formatMbOrGb(result.totalPhysicalFootprintMb)}
@@ -295,7 +294,7 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
 
               <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
                 <div className="text-[11px] font-medium text-slate-400">
-                  Effective Mix Ratio
+                  Effective Capacity / MiB
                 </div>
                 <div className="mt-1 text-xl font-bold font-mono text-cyan-300">
                   {result.effectiveRatio.toFixed(2)}x
@@ -309,10 +308,10 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
             <div className="space-y-1.5">
               <div className="flex justify-between text-xs font-mono">
                 <span className="text-slate-300">
-                  Physical DRAM Used ({footprintSharePct.toFixed(1)}%)
+                  Reserved Arena Footprint ({footprintSharePct.toFixed(1)}%)
                 </span>
                 <span className="text-emerald-400">
-                  Headroom Reclaimed ({result.dramSavedPct.toFixed(1)}%)
+                  Capacity Gain vs 1:1 devb-ram ({result.dramSavedPct.toFixed(1)}%)
                 </span>
               </div>
               <div className="h-3.5 w-full rounded-full bg-emerald-950/60 border border-emerald-500/30 overflow-hidden flex">

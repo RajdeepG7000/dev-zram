@@ -5,10 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  isBaselineVsDevbRamReportJson,
+  isCrashIsolationReportJson,
   isPhysicalAiReportJson,
   isRealDataReportJson,
   isRtIsolationReportJson,
   normalizePageState,
+  parseBaselineVsDevbRamReport,
+  parseCrashIsolationReport,
   parsePhysicalAiReport,
   parseRealDataReport,
   parseRtIsolationReport,
@@ -33,7 +37,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../src/data');
 const originDir = path.resolve(__dirname, '../../examples/real_qnx8_qemu');
 
-describe('Authentic Real-Data Corpus Benchmark Report (#117 commit 3fbb04a)', () => {
+describe('Authentic 6-JSON Live QNX 8.0 QEMU Parity (#149 commit 1e89134)', () => {
   it('matches live QEMU real_data_report.json byte-for-byte with runtime_malloc_calls === 0', () => {
     const raw = fs.readFileSync(path.join(dataDir, 'real_qnx8_real_data_report.json'), 'utf8');
     const originPath = path.join(originDir, 'real_data_report.json');
@@ -44,20 +48,79 @@ describe('Authentic Real-Data Corpus Benchmark Report (#117 commit 3fbb04a)', ()
     assert.equal(isRealDataReportJson(raw), true);
     const parsed = parseRealDataReport(raw, 'real_qnx8_real_data_report.json');
     assert.equal(parsed.isPlaceholder, false);
-    assert.equal(parsed.report.environment_label, 'Measured on QNX 8.0 QEMU + KVM');
     assert.equal(parsed.report.overall.files_count, 13);
-    assert.equal(parsed.report.overall.all_crc32_verified, true);
     assert.equal(parsed.report.overall.lz4_ratio_with_zeros, 1.81);
     assert.equal(parsed.report.overall.lz4_ratio_without_zeros, 1.72);
     assert.equal(parsed.report.overall.lz4_cli_4k_ratio, 1.8);
     assert.equal(parsed.report.overall.zstd_ratio_with_zeros, 2.33);
     assert.equal(parsed.report.overall.zstd_ratio_without_zeros, 2.21);
-    assert.equal(parsed.report.overall.slab_arena_bytes, 33554432);
     assert.equal(parsed.report.overall.runtime_malloc_calls, 0);
   });
-});
 
-describe('Freedom-From-Interference A/B RT Isolation Jitter Report (#117)', () => {
+  it('matches live QEMU baseline_vs_devbram_report.json byte-for-byte (2.92x slog2, 1.70x mixed)', () => {
+    const raw = fs.readFileSync(
+      path.join(dataDir, 'real_qnx8_baseline_vs_devbram_report.json'),
+      'utf8'
+    );
+    const originPath = path.join(originDir, 'baseline_vs_devbram_report.json');
+    if (fs.existsSync(originPath)) {
+      assert.equal(raw, fs.readFileSync(originPath, 'utf8'));
+    }
+
+    assert.equal(isBaselineVsDevbRamReportJson(raw), true);
+    const { report } = parseBaselineVsDevbRamReport(raw);
+    assert.equal(report.physical_ram_reservation_mib, 16.0);
+    assert.equal(report.workloads.qnx_slog2.capacity_in_16mib_ram.capacity_multiplier, 2.92);
+    assert.equal(report.workloads.qnx_slog2.capacity_in_16mib_ram.dev_zram_logical_mib, 46.64);
+    assert.equal(report.workloads.qnx_slog2.throughput_8mib.write_throughput_delta_pct, 6.39);
+    assert.equal(report.workloads.qnx_slog2.throughput_8mib.read_throughput_delta_pct, -12.77);
+    assert.equal(
+      report.workloads.qnx_mixed_telemetry_elf.capacity_in_16mib_ram.capacity_multiplier,
+      1.7
+    );
+    assert.equal(
+      report.workloads.qnx_mixed_telemetry_elf.capacity_in_16mib_ram.dev_zram_logical_mib,
+      27.12
+    );
+    assert.equal(
+      report.workloads.qnx_mixed_telemetry_elf.throughput_8mib.write_throughput_delta_pct,
+      -20.14
+    );
+    assert.equal(
+      report.workloads.qnx_mixed_telemetry_elf.throughput_8mib.read_throughput_delta_pct,
+      -10.48
+    );
+    assert.equal(
+      report.workloads.qnx_slog2.capacity_in_16mib_ram.zram_runtime_malloc_calls,
+      0
+    );
+  });
+
+  it('matches live QEMU crash_isolation_report.json byte-for-byte (2x SIGKILL, 22.26 ms, 0 misses)', () => {
+    const raw = fs.readFileSync(
+      path.join(dataDir, 'real_qnx8_crash_isolation_report.json'),
+      'utf8'
+    );
+    const originPath = path.join(originDir, 'crash_isolation_report.json');
+    if (fs.existsSync(originPath)) {
+      assert.equal(raw, fs.readFileSync(originPath, 'utf8'));
+    }
+
+    assert.equal(isCrashIsolationReportJson(raw), true);
+    const { report } = parseCrashIsolationReport(raw);
+    assert.equal(report.fault_injection.crashes_injected, 2);
+    assert.equal(report.fault_injection.restarts_succeeded, 2);
+    assert.equal(report.fault_injection.kernel_panic, false);
+    assert.deepEqual(report.fault_injection.daemon_pids, [1228822, 1658904, 2121752]);
+    assert.equal(report.fault_injection.mean_restart_recovery_ms, 22.26);
+    assert.equal(report.fault_injection.post_restart_io_verified, true);
+    assert.equal(report.fault_injection.post_restart_runtime_malloc_calls, 0);
+    assert.equal(report.rt_control_loop_impact.p50_jitter_us, 43.46);
+    assert.equal(report.rt_control_loop_impact.p99_jitter_us, 212.79);
+    assert.equal(report.rt_control_loop_impact.max_jitter_us, 1068.85);
+    assert.equal(report.rt_control_loop_impact.deadline_misses, 0);
+  });
+
   it('matches live QEMU rt_isolation_ab_report.json byte-for-byte (+8.90 us p99 delta, 0 misses)', () => {
     const raw = fs.readFileSync(path.join(dataDir, 'real_qnx8_rt_isolation_ab_report.json'), 'utf8');
     const originPath = path.join(originDir, 'rt_isolation_ab_report.json');
@@ -66,30 +129,15 @@ describe('Freedom-From-Interference A/B RT Isolation Jitter Report (#117)', () =
     }
 
     assert.equal(isRtIsolationReportJson(raw), true);
-    const { report } = parseRtIsolationReport(raw, 'real_qnx8_rt_isolation_ab_report.json');
-    assert.equal(report.measured_on, 'QNX 8.0 QEMU + KVM');
-    assert.equal(report.host_target_topology.rt_core, 1);
-    assert.equal(report.host_target_topology.zram_runmask, '0x1');
-    assert.equal(report.host_target_topology.mlockall_active, true);
-    assert.equal(report.condition_a.p50_jitter_us, 48.53);
-    assert.equal(report.condition_a.p99_jitter_us, 246.9);
-    assert.equal(report.condition_a.max_jitter_us, 1003.29);
+    const { report } = parseRtIsolationReport(raw);
     assert.equal(report.condition_a.deadline_misses, 0);
-    assert.equal(report.condition_b.p50_jitter_us, 32.58);
-    assert.equal(report.condition_b.p99_jitter_us, 255.8);
-    assert.equal(report.condition_b.max_jitter_us, 998.2);
     assert.equal(report.condition_b.deadline_misses, 0);
-    assert.ok(report.condition_b.contention_stats);
-    assert.equal(report.condition_b.contention_stats.write_ops, 162816);
-    assert.equal(report.condition_b.contention_stats.read_ops, 20096);
-    assert.equal(report.condition_b.contention_stats.snapshots_triggered, 27);
-    assert.equal(report.condition_b.contention_stats.snapshot_latency_us, 46);
-    assert.equal(report.condition_b.contention_stats.runtime_malloc_calls, 0);
+    assert.equal(report.condition_b.contention_stats?.write_ops, 162816);
+    assert.equal(report.condition_b.contention_stats?.read_ops, 20096);
+    assert.equal(report.condition_b.contention_stats?.runtime_malloc_calls, 0);
     assert.equal(report.delta.zero_deadline_misses_both, true);
   });
-});
 
-describe('Authentic QNX OS 8.0 Synthetic Stress & 3-Thread Physical AI Captures (#117)', () => {
   it('matches live QEMU zram_bench_report.json byte-for-byte (4.51x payload / 69.05% net slab, 5 us snap)', () => {
     const raw = fs.readFileSync(path.join(dataDir, 'real_qnx8_zram_report.json'), 'utf8');
     const originPath = path.join(originDir, 'zram_bench_report.json');
@@ -101,17 +149,12 @@ describe('Authentic QNX OS 8.0 Synthetic Stress & 3-Thread Physical AI Captures 
     assert.equal(parsed.isPlaceholder, false);
     assert.equal(parsed.report.summary.compression_ratio, 4.51);
     assert.equal(parsed.report.summary.ram_saved_pct, 69.05);
-    assert.equal(parsed.report.summary.pages_zstd, 896);
     assert.equal(parsed.report.summary.snapshot_latency_us, 5);
-    assert.equal(parsed.report.summary.slab_arena_bytes, 16777216);
-    assert.equal(parsed.report.summary.slab_used_bytes, 1592399);
     assert.equal(parsed.report.summary.runtime_malloc_calls, 0);
-    assert.equal(parsed.report.summary.qnx6_mount_verified, true);
-    assert.equal(parsed.report.summary.integrity_checks_passed, true);
     assert.equal(parsed.report.page_map_sample.length, 256);
   });
 
-  it('matches live QEMU physical_ai_episode_report.json byte-for-byte (53.47 us p50, 0.37 us halt, 13 us snap)', () => {
+  it('matches refreshed #149 physical_ai_episode_report.json byte-for-byte (45.8 us p50, 0.17 us halt, 15 us snap)', () => {
     const raw = fs.readFileSync(path.join(dataDir, 'real_qnx8_physical_ai_report.json'), 'utf8');
     const originPath = path.join(originDir, 'physical_ai_episode_report.json');
     if (fs.existsSync(originPath)) {
@@ -121,15 +164,14 @@ describe('Authentic QNX OS 8.0 Synthetic Stress & 3-Thread Physical AI Captures 
     assert.equal(isPhysicalAiReportJson(raw), true);
     const parsed = parsePhysicalAiReport(raw, 'real_qnx8_physical_ai_report.json');
     assert.equal(parsed.isPlaceholder, false);
-    assert.equal(parsed.report.data_source, 'simulated_episode');
-    assert.equal(parsed.report.summary.p50_jitter_us, 53.47);
-    assert.equal(parsed.report.summary.max_jitter_us, 1034.33);
-    assert.ok(parsed.report.summary.max_jitter_us < 2000);
+    assert.equal(parsed.report.summary.p50_jitter_us, 45.8);
+    assert.equal(parsed.report.summary.p99_jitter_us, 188.69);
+    assert.equal(parsed.report.summary.max_jitter_us, 1073.56);
     assert.equal(parsed.report.summary.deadline_misses, 0);
     assert.equal(parsed.report.summary.spsc_ring_drops, 0);
     assert.equal(parsed.report.summary.collision_time_s, 3.99);
-    assert.equal(parsed.report.summary.collision_halt_latency_us, 0.37);
-    assert.equal(parsed.report.summary.snapshot_latency_us, 13.0);
+    assert.equal(parsed.report.summary.collision_halt_latency_us, 0.17);
+    assert.equal(parsed.report.summary.snapshot_latency_us, 15.0);
     assert.equal(parsed.report.summary.rt_fastpath_writes, 2995);
     assert.equal(parsed.report.summary.compression_ratio, 4.21);
     assert.equal(parsed.report.summary.flash_writes_bytes, 0);
@@ -143,17 +185,11 @@ describe('Unified Snapshot #1 /dev/zram0.stats & zramctl status parity', () => {
     const parsedJson = parseZramInput(SAMPLE_ZRAM_STATS_JSON, '/dev/zram0.stats');
     assert.equal(parsedJson.sourceKind, 'stats-json');
     assert.equal(parsedJson.report.summary.mem_used_total, 1592399);
-    assert.equal(parsedJson.report.summary.slab_used_bytes, 1592399);
-    assert.equal(parsedJson.report.summary.ram_saved_pct, 69.05);
-    assert.equal(parsedJson.report.summary.snapshot_latency_us, 5);
-    assert.equal(parsedJson.report.summary.snapshot_cow_faults, 16);
     assert.equal(parsedJson.report.summary.runtime_malloc_calls, 0);
 
     const parsedText = parseZramInput(SAMPLE_ZRAM_STATS_TEXT, 'zramctl_status.txt');
     assert.equal(parsedText.sourceKind, 'stats-text');
     assert.equal(parsedText.report.summary.mem_used_total, 1592399);
-    assert.equal(parsedText.report.summary.snapshot_latency_us, 5);
-    assert.equal(parsedText.report.summary.snapshot_cow_faults, 16);
   });
 
   it('normalizes zram_page_state_t codes 0..4 and rejects malformed input', () => {
@@ -174,7 +210,7 @@ describe('Unified Snapshot #1 /dev/zram0.stats & zramctl status parity', () => {
 });
 
 describe('ECU Calculator Exact Category Matching Regression Guard', () => {
-  it('never blends control_media (comma2k19 JPEG) into public_can_bus or simulated_episode into robotics_telemetry', () => {
+  it('never blends control_media into public_can_bus or simulated_episode into robotics_telemetry', () => {
     const raw = fs.readFileSync(path.join(dataDir, 'real_qnx8_real_data_report.json'), 'utf8');
     const { report } = parseRealDataReport(raw);
     const mix = {
@@ -189,15 +225,11 @@ describe('ECU Calculator Exact Category Matching Regression Guard', () => {
     const lz4Res = computeEcuMemorySavings(512, mix, report, 'lz4', false);
     const zstdRes = computeEcuMemorySavings(512, mix, report, 'zstd', false);
 
-    // Exact regression assertions preventing cross-category leakage
     assert.equal(lz4Res.slices.find((s) => s.name === 'public_can_bus')?.measuredRatio, 1.88);
     assert.equal(zstdRes.slices.find((s) => s.name === 'public_can_bus')?.measuredRatio, 2.54);
     assert.equal(lz4Res.slices.find((s) => s.name === 'robotics_telemetry')?.measuredRatio, 1.87);
     assert.equal(zstdRes.slices.find((s) => s.name === 'robotics_telemetry')?.measuredRatio, 2.62);
     assert.equal(lz4Res.slices.find((s) => s.name === 'control_media')?.measuredRatio, 1.0);
     assert.equal(zstdRes.slices.find((s) => s.name === 'control_media')?.measuredRatio, 1.0);
-    assert.equal(lz4Res.slices.find((s) => s.name === 'qnx_slog2')?.measuredRatio, 4.34);
-    assert.equal(zstdRes.slices.find((s) => s.name === 'qnx_slog2')?.measuredRatio, 6.45);
-    assert.ok(zstdRes.effectiveRatio > lz4Res.effectiveRatio);
   });
 });

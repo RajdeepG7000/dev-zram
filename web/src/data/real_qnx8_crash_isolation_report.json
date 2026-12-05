@@ -1,0 +1,39 @@
+{
+  "measured_on": "QNX 8.0 QEMU + KVM",
+  "test_name": "QNX 8.0 Microkernel User-Space Driver SIGKILL Crash-Restart Isolation",
+  "topology": {
+    "num_cpu": 2,
+    "rt_core": 1,
+    "rt_prio": 25,
+    "period_us": 2000,
+    "cycles": 2500,
+    "mlockall_active": true,
+    "zram_runmask": "0x1"
+  },
+  "fault_injection": {
+    "signal": "SIGKILL (kill -9 <dev-zram-pid>)",
+    "crashes_injected": 2,
+    "restarts_succeeded": 2,
+    "kernel_panic": false,
+    "daemon_pids": [
+      1228822,
+      1658904,
+      2121752
+    ],
+    "restart_1_recovery_ms": 21.76,
+    "restart_2_recovery_ms": 22.75,
+    "mean_restart_recovery_ms": 22.26,
+    "client_write_batches_succeeded": 73,
+    "client_clean_errors_observed": 1,
+    "post_restart_io_verified": true,
+    "post_restart_verify_output": "[PASS] CoW snapshot gen=1 pages_ref=1 snapshot_latency_us=1 | live=\"AFTER_OVERWRITE_LIVE_SLOT\" | snap=\"BEFORE_COLLISION_FRAME_001\"",
+    "post_restart_runtime_malloc_calls": 0
+  },
+  "rt_control_loop_impact": {
+    "p50_jitter_us": 43.46,
+    "p99_jitter_us": 212.79,
+    "max_jitter_us": 1068.85,
+    "mean_jitter_us": 55.01,
+    "deadline_misses": 0
+  }
+}

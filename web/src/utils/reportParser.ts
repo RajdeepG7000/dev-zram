@@ -1,4 +1,4 @@
-export { isRealDataReportJson, isRtIsolationReportJson, parseRealDataReport, parseRtIsolationReport } from './realDataParser.ts';
+export { isBaselineVsDevbRamReportJson, isCrashIsolationReportJson, isRealDataReportJson, isRtIsolationReportJson, parseBaselineVsDevbRamReport, parseCrashIsolationReport, parseRealDataReport, parseRtIsolationReport } from './realDataParser.ts';
 import type {
   PageState,
   ParsedPhysicalAiDataset,

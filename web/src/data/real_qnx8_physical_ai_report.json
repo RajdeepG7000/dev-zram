@@ -18,17 +18,17 @@
   "summary": {
     "duration_s": 6.0,
     "total_frames": 2995,
-    "p50_jitter_us": 53.47,
-    "p99_jitter_us": 295.54,
-    "max_jitter_us": 1034.33,
+    "p50_jitter_us": 45.8,
+    "p99_jitter_us": 188.69,
+    "max_jitter_us": 1073.56,
     "deadline_misses": 0,
     "collision_detected": true,
     "collision_time_s": 3.99,
-    "collision_halt_latency_us": 0.37,
+    "collision_halt_latency_us": 0.17,
     "collision_halt_scope": "qnx_internal_detect_to_halt_cmd",
-    "snapshot_latency_us": 13.0,
+    "snapshot_latency_us": 15.0,
     "orig_episode_bytes": 8388608,
-    "compr_episode_bytes": 1992288,
+    "compr_episode_bytes": 1992179,
     "compression_ratio": 4.21,
     "flash_writes_bytes": 0,
     "replay_frames_verified": 1500,
@@ -62,7 +62,7 @@
         -0.141
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 1034.33,
+      "jitter_us": 1073.56,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -85,7 +85,7 @@
         -0.1288
       ],
       "ext_torque_norm": 0.113,
-      "jitter_us": 137.53,
+      "jitter_us": 91.7,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -108,7 +108,7 @@
         -0.1806
       ],
       "ext_torque_norm": 0.002,
-      "jitter_us": 24.34,
+      "jitter_us": 120.94,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -131,7 +131,7 @@
         -0.1598
       ],
       "ext_torque_norm": 0.179,
-      "jitter_us": 17.87,
+      "jitter_us": 57.47,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -154,7 +154,7 @@
         -0.1803
       ],
       "ext_torque_norm": 0.025,
-      "jitter_us": 11.5,
+      "jitter_us": 85.63,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -177,7 +177,7 @@
         -0.1541
       ],
       "ext_torque_norm": 0.082,
-      "jitter_us": 44.95,
+      "jitter_us": 86.8,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -200,7 +200,7 @@
         -0.1706
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 28.88,
+      "jitter_us": 63.28,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -223,7 +223,7 @@
         -0.1656
       ],
       "ext_torque_norm": 0.117,
-      "jitter_us": 21.98,
+      "jitter_us": 53.96,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -246,7 +246,7 @@
         -0.1591
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 44.33,
+      "jitter_us": 97.72,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -269,7 +269,7 @@
         -0.1596
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 86.78,
+      "jitter_us": 45.89,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -292,7 +292,7 @@
         -0.1512
       ],
       "ext_torque_norm": 0.41,
-      "jitter_us": 75.92,
+      "jitter_us": 50.52,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -315,7 +315,7 @@
         -0.1444
       ],
       "ext_torque_norm": 0.351,
-      "jitter_us": 70.0,
+      "jitter_us": 46.36,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -338,7 +338,7 @@
         -0.1134
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 15.74,
+      "jitter_us": 54.0,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -361,7 +361,7 @@
         -0.1398
       ],
       "ext_torque_norm": 0.034,
-      "jitter_us": 37.61,
+      "jitter_us": 1.96,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -384,7 +384,7 @@
         -0.1376
       ],
       "ext_torque_norm": 0.043,
-      "jitter_us": 10.14,
+      "jitter_us": 3.51,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -407,7 +407,7 @@
         -0.1236
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 79.85,
+      "jitter_us": 2.58,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -430,7 +430,7 @@
         -0.1106
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 17.07,
+      "jitter_us": 87.38,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -453,7 +453,7 @@
         -0.1065
       ],
       "ext_torque_norm": 0.146,
-      "jitter_us": 46.1,
+      "jitter_us": 44.09,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -476,7 +476,7 @@
         -0.1034
       ],
       "ext_torque_norm": 0.103,
-      "jitter_us": 57.17,
+      "jitter_us": 69.42,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -499,7 +499,7 @@
         -0.0879
       ],
       "ext_torque_norm": 0.156,
-      "jitter_us": 19.02,
+      "jitter_us": 88.81,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -522,7 +522,7 @@
         -0.0873
       ],
       "ext_torque_norm": 0.309,
-      "jitter_us": 54.85,
+      "jitter_us": 105.38,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -545,7 +545,7 @@
         -0.0792
       ],
       "ext_torque_norm": 0.044,
-      "jitter_us": 142.27,
+      "jitter_us": 61.59,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -568,7 +568,7 @@
         -0.082
       ],
       "ext_torque_norm": 0.192,
-      "jitter_us": 48.15,
+      "jitter_us": 39.64,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -591,7 +591,7 @@
         -0.0564
       ],
       "ext_torque_norm": 0.328,
-      "jitter_us": 71.57,
+      "jitter_us": 7.56,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -614,7 +614,7 @@
         -0.0648
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 7.68,
+      "jitter_us": 27.18,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -637,7 +637,7 @@
         -0.0536
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 55.61,
+      "jitter_us": 59.06,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -660,7 +660,7 @@
         -0.003
       ],
       "ext_torque_norm": 0.208,
-      "jitter_us": 39.23,
+      "jitter_us": 85.93,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -683,7 +683,7 @@
         0.0217
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 41.02,
+      "jitter_us": 40.42,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -706,7 +706,7 @@
         0.0477
       ],
       "ext_torque_norm": 0.222,
-      "jitter_us": 68.34,
+      "jitter_us": 9.6,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -729,7 +729,7 @@
         0.0565
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 45.25,
+      "jitter_us": 11.68,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -752,7 +752,7 @@
         0.0603
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 21.78,
+      "jitter_us": 107.31,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -775,7 +775,7 @@
         0.083
       ],
       "ext_torque_norm": 0.04,
-      "jitter_us": 35.07,
+      "jitter_us": 49.83,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -798,7 +798,7 @@
         0.079
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 16.36,
+      "jitter_us": 35.49,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -821,7 +821,7 @@
         0.0996
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 32.98,
+      "jitter_us": 32.7,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -844,7 +844,7 @@
         0.0924
       ],
       "ext_torque_norm": 0.169,
-      "jitter_us": 0.63,
+      "jitter_us": 90.2,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -867,7 +867,7 @@
         0.1028
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 256.86,
+      "jitter_us": 8.92,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -890,7 +890,7 @@
         0.1122
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 69.9,
+      "jitter_us": 1.99,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -913,7 +913,7 @@
         0.1214
       ],
       "ext_torque_norm": 0.124,
-      "jitter_us": 159.54,
+      "jitter_us": 11.77,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -936,7 +936,7 @@
         0.1377
       ],
       "ext_torque_norm": 0.339,
-      "jitter_us": 17.0,
+      "jitter_us": 78.34,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -959,7 +959,7 @@
         0.1259
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 60.23,
+      "jitter_us": 4.75,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -982,7 +982,7 @@
         0.1397
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 22.28,
+      "jitter_us": 78.47,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1005,7 +1005,7 @@
         0.1394
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 24.02,
+      "jitter_us": 19.55,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1028,7 +1028,7 @@
         0.1539
       ],
       "ext_torque_norm": 0.329,
-      "jitter_us": 9.3,
+      "jitter_us": 38.13,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1051,7 +1051,7 @@
         0.1449
       ],
       "ext_torque_norm": 0.089,
-      "jitter_us": 111.4,
+      "jitter_us": 12.58,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1074,7 +1074,7 @@
         0.1683
       ],
       "ext_torque_norm": 0.173,
-      "jitter_us": 13.7,
+      "jitter_us": 11.95,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1097,7 +1097,7 @@
         0.1711
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 13.53,
+      "jitter_us": 56.83,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1120,7 +1120,7 @@
         0.138
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 13.58,
+      "jitter_us": 93.28,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1143,7 +1143,7 @@
         0.1661
       ],
       "ext_torque_norm": 0.174,
-      "jitter_us": 102.82,
+      "jitter_us": 58.06,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1166,7 +1166,7 @@
         0.1764
       ],
       "ext_torque_norm": 0.391,
-      "jitter_us": 63.83,
+      "jitter_us": 26.25,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1189,7 +1189,7 @@
         0.1758
       ],
       "ext_torque_norm": 0.045,
-      "jitter_us": 133.87,
+      "jitter_us": 74.02,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1212,7 +1212,7 @@
         0.1893
       ],
       "ext_torque_norm": 0.051,
-      "jitter_us": 120.47,
+      "jitter_us": 117.03,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1235,7 +1235,7 @@
         0.154
       ],
       "ext_torque_norm": 0.121,
-      "jitter_us": 179.79,
+      "jitter_us": 66.52,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1258,7 +1258,7 @@
         0.1692
       ],
       "ext_torque_norm": 0.117,
-      "jitter_us": 57.78,
+      "jitter_us": 54.12,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1281,7 +1281,7 @@
         0.1533
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 21.0,
+      "jitter_us": 29.74,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1304,7 +1304,7 @@
         0.178
       ],
       "ext_torque_norm": 0.336,
-      "jitter_us": 57.78,
+      "jitter_us": 42.37,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1327,7 +1327,7 @@
         0.1777
       ],
       "ext_torque_norm": 0.207,
-      "jitter_us": 11.38,
+      "jitter_us": 11.1,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1350,7 +1350,7 @@
         0.1757
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 44.82,
+      "jitter_us": 128.29,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1373,7 +1373,7 @@
         0.1539
       ],
       "ext_torque_norm": 0.413,
-      "jitter_us": 21.73,
+      "jitter_us": 57.48,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1396,7 +1396,7 @@
         0.1434
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 157.62,
+      "jitter_us": 59.12,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1419,7 +1419,7 @@
         0.1608
       ],
       "ext_torque_norm": 0.143,
-      "jitter_us": 39.41,
+      "jitter_us": 119.76,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1442,7 +1442,7 @@
         0.1513
       ],
       "ext_torque_norm": 0.491,
-      "jitter_us": 260.48,
+      "jitter_us": 72.83,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1465,7 +1465,7 @@
         0.1543
       ],
       "ext_torque_norm": 0.28,
-      "jitter_us": 219.9,
+      "jitter_us": 25.32,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1488,7 +1488,7 @@
         0.1318
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 181.0,
+      "jitter_us": 15.22,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1511,7 +1511,7 @@
         0.1338
       ],
       "ext_torque_norm": 0.159,
-      "jitter_us": 164.43,
+      "jitter_us": 23.87,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1534,7 +1534,7 @@
         0.1445
       ],
       "ext_torque_norm": 0.433,
-      "jitter_us": 3.28,
+      "jitter_us": 26.52,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1557,7 +1557,7 @@
         0.1213
       ],
       "ext_torque_norm": 0.4,
-      "jitter_us": 8.43,
+      "jitter_us": 77.74,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1580,7 +1580,7 @@
         0.1162
       ],
       "ext_torque_norm": 0.106,
-      "jitter_us": 172.53,
+      "jitter_us": 92.68,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1603,7 +1603,7 @@
         0.1043
       ],
       "ext_torque_norm": 0.112,
-      "jitter_us": 96.47,
+      "jitter_us": 22.99,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1626,7 +1626,7 @@
         0.1111
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 116.67,
+      "jitter_us": 31.33,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1649,7 +1649,7 @@
         0.0822
       ],
       "ext_torque_norm": 0.062,
-      "jitter_us": 24.8,
+      "jitter_us": 27.5,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1672,7 +1672,7 @@
         0.0835
       ],
       "ext_torque_norm": 0.299,
-      "jitter_us": 6.61,
+      "jitter_us": 5.67,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1695,7 +1695,7 @@
         0.079
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 180.5,
+      "jitter_us": 138.39,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1718,7 +1718,7 @@
         0.0643
       ],
       "ext_torque_norm": 0.166,
-      "jitter_us": 25.61,
+      "jitter_us": 10.2,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1741,7 +1741,7 @@
         0.0548
       ],
       "ext_torque_norm": 0.017,
-      "jitter_us": 105.58,
+      "jitter_us": 189.37,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1764,7 +1764,7 @@
         0.0417
       ],
       "ext_torque_norm": 0.015,
-      "jitter_us": 48.5,
+      "jitter_us": 98.27,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1787,7 +1787,7 @@
         0.0284
       ],
       "ext_torque_norm": 0.138,
-      "jitter_us": 71.09,
+      "jitter_us": 67.84,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1810,7 +1810,7 @@
         -0.0003
       ],
       "ext_torque_norm": 0.259,
-      "jitter_us": 66.11,
+      "jitter_us": 12.41,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1833,7 +1833,7 @@
         -0.0511
       ],
       "ext_torque_norm": 0.119,
-      "jitter_us": 139.07,
+      "jitter_us": 75.47,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1856,7 +1856,7 @@
         -0.0485
       ],
       "ext_torque_norm": 0.015,
-      "jitter_us": 31.34,
+      "jitter_us": 83.57,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1879,7 +1879,7 @@
         -0.0694
       ],
       "ext_torque_norm": 0.004,
-      "jitter_us": 54.2,
+      "jitter_us": 16.3,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1902,7 +1902,7 @@
         -0.066
       ],
       "ext_torque_norm": 0.154,
-      "jitter_us": 37.52,
+      "jitter_us": 168.79,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1925,7 +1925,7 @@
         -0.0702
       ],
       "ext_torque_norm": 0.286,
-      "jitter_us": 85.2,
+      "jitter_us": 68.46,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1948,7 +1948,7 @@
         -0.0921
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 6.41,
+      "jitter_us": 3.48,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1971,7 +1971,7 @@
         -0.0965
       ],
       "ext_torque_norm": 0.112,
-      "jitter_us": 66.7,
+      "jitter_us": 15.73,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -1994,7 +1994,7 @@
         -0.1268
       ],
       "ext_torque_norm": 0.308,
-      "jitter_us": 76.94,
+      "jitter_us": 53.39,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2017,7 +2017,7 @@
         -0.1188
       ],
       "ext_torque_norm": 0.144,
-      "jitter_us": 28.83,
+      "jitter_us": 7.88,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2040,7 +2040,7 @@
         -0.1263
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 26.58,
+      "jitter_us": 3.42,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2063,7 +2063,7 @@
         -0.1112
       ],
       "ext_torque_norm": 0.239,
-      "jitter_us": 130.53,
+      "jitter_us": 110.83,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2086,7 +2086,7 @@
         -0.1256
       ],
       "ext_torque_norm": 0.313,
-      "jitter_us": 1.19,
+      "jitter_us": 57.25,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2109,7 +2109,7 @@
         -0.1197
       ],
       "ext_torque_norm": 0.183,
-      "jitter_us": 14.54,
+      "jitter_us": 144.06,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2132,7 +2132,7 @@
         -0.147
       ],
       "ext_torque_norm": 0.104,
-      "jitter_us": 69.46,
+      "jitter_us": 131.49,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2155,7 +2155,7 @@
         -0.1171
       ],
       "ext_torque_norm": 0.03,
-      "jitter_us": 92.88,
+      "jitter_us": 82.0,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2178,7 +2178,7 @@
         -0.1624
       ],
       "ext_torque_norm": 0.131,
-      "jitter_us": 208.84,
+      "jitter_us": 54.06,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2201,7 +2201,7 @@
         -0.1542
       ],
       "ext_torque_norm": 0.167,
-      "jitter_us": 138.26,
+      "jitter_us": 64.75,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2224,7 +2224,7 @@
         -0.1476
       ],
       "ext_torque_norm": 0.276,
-      "jitter_us": 16.16,
+      "jitter_us": 133.12,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2247,7 +2247,7 @@
         -0.1582
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 76.54,
+      "jitter_us": 64.95,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2270,7 +2270,7 @@
         -0.1682
       ],
       "ext_torque_norm": 0.138,
-      "jitter_us": 35.15,
+      "jitter_us": 5.56,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2293,7 +2293,7 @@
         -0.1555
       ],
       "ext_torque_norm": 0.028,
-      "jitter_us": 11.29,
+      "jitter_us": 93.24,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2316,7 +2316,7 @@
         -0.1824
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 29.11,
+      "jitter_us": 51.41,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2339,7 +2339,7 @@
         -0.1726
       ],
       "ext_torque_norm": 24.816,
-      "jitter_us": 17.14,
+      "jitter_us": 121.9,
       "halted": false,
       "snapshot_triggered": false
     },
@@ -2362,7 +2362,7 @@
         0.2791
       ],
       "ext_torque_norm": 20.247,
-      "jitter_us": 14.36,
+      "jitter_us": 155.68,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2385,7 +2385,7 @@
         0.0446
       ],
       "ext_torque_norm": 0.033,
-      "jitter_us": 97.71,
+      "jitter_us": 1.63,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2408,7 +2408,7 @@
         0.0045
       ],
       "ext_torque_norm": 0.245,
-      "jitter_us": 6.87,
+      "jitter_us": 26.05,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2431,7 +2431,7 @@
         -0.006
       ],
       "ext_torque_norm": 0.228,
-      "jitter_us": 60.81,
+      "jitter_us": 83.77,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2454,7 +2454,7 @@
         -0.0063
       ],
       "ext_torque_norm": 0.175,
-      "jitter_us": 58.74,
+      "jitter_us": 63.37,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2477,7 +2477,7 @@
         0.0121
       ],
       "ext_torque_norm": 0.155,
-      "jitter_us": 50.95,
+      "jitter_us": 89.17,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2500,7 +2500,7 @@
         -0.0037
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 113.65,
+      "jitter_us": 0.17,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2523,7 +2523,7 @@
         0.003
       ],
       "ext_torque_norm": 0.004,
-      "jitter_us": 23.22,
+      "jitter_us": 158.26,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2546,7 +2546,7 @@
         0.0015
       ],
       "ext_torque_norm": 0.424,
-      "jitter_us": 58.31,
+      "jitter_us": 20.74,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2569,7 +2569,7 @@
         0.0018
       ],
       "ext_torque_norm": 0.14,
-      "jitter_us": 62.4,
+      "jitter_us": 64.8,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2592,7 +2592,7 @@
         0.0081
       ],
       "ext_torque_norm": 0.253,
-      "jitter_us": 77.71,
+      "jitter_us": 97.48,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2615,7 +2615,7 @@
         -0.0022
       ],
       "ext_torque_norm": 0.347,
-      "jitter_us": 47.32,
+      "jitter_us": 11.47,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2638,7 +2638,7 @@
         -0.013
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 146.77,
+      "jitter_us": 71.72,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2661,7 +2661,7 @@
         0.0045
       ],
       "ext_torque_norm": 0.183,
-      "jitter_us": 41.66,
+      "jitter_us": 93.18,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2684,7 +2684,7 @@
         0.0112
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 8.3,
+      "jitter_us": 103.14,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2707,7 +2707,7 @@
         -0.0068
       ],
       "ext_torque_norm": 0.073,
-      "jitter_us": 130.38,
+      "jitter_us": 28.8,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2730,7 +2730,7 @@
         -0.0007
       ],
       "ext_torque_norm": 0.069,
-      "jitter_us": 18.1,
+      "jitter_us": 3.08,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2753,7 +2753,7 @@
         0.0054
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 20.95,
+      "jitter_us": 67.83,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2776,7 +2776,7 @@
         0.0111
       ],
       "ext_torque_norm": 0.406,
-      "jitter_us": 194.61,
+      "jitter_us": 33.76,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2799,7 +2799,7 @@
         -0.0066
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 148.3,
+      "jitter_us": 67.95,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2822,7 +2822,7 @@
         0.0147
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 179.35,
+      "jitter_us": 36.33,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2845,7 +2845,7 @@
         0.0002
       ],
       "ext_torque_norm": 0.141,
-      "jitter_us": 35.72,
+      "jitter_us": 102.36,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2868,7 +2868,7 @@
         0.0079
       ],
       "ext_torque_norm": 0.472,
-      "jitter_us": 42.91,
+      "jitter_us": 52.28,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2891,7 +2891,7 @@
         -0.0016
       ],
       "ext_torque_norm": 0.058,
-      "jitter_us": 70.37,
+      "jitter_us": 111.05,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2914,7 +2914,7 @@
         0.0035
       ],
       "ext_torque_norm": 0.284,
-      "jitter_us": 183.46,
+      "jitter_us": 30.67,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2937,7 +2937,7 @@
         0.0068
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 44.68,
+      "jitter_us": 69.59,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2960,7 +2960,7 @@
         0.0018
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 53.22,
+      "jitter_us": 57.34,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -2983,7 +2983,7 @@
         0.0016
       ],
       "ext_torque_norm": 0.056,
-      "jitter_us": 1.81,
+      "jitter_us": 4.36,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3006,7 +3006,7 @@
         0.0073
       ],
       "ext_torque_norm": 0.254,
-      "jitter_us": 63.46,
+      "jitter_us": 16.56,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3029,7 +3029,7 @@
         0.0075
       ],
       "ext_torque_norm": 0.102,
-      "jitter_us": 262.33,
+      "jitter_us": 16.95,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3052,7 +3052,7 @@
         0.0123
       ],
       "ext_torque_norm": 0.068,
-      "jitter_us": 97.97,
+      "jitter_us": 27.88,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3075,7 +3075,7 @@
         -0.0074
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 73.81,
+      "jitter_us": 90.98,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3098,7 +3098,7 @@
         -0.0004
       ],
       "ext_torque_norm": 0.184,
-      "jitter_us": 60.24,
+      "jitter_us": 9.66,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3121,7 +3121,7 @@
         0.0116
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 42.74,
+      "jitter_us": 95.8,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3144,7 +3144,7 @@
         -0.0051
       ],
       "ext_torque_norm": 0.275,
-      "jitter_us": 374.11,
+      "jitter_us": 48.71,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3167,7 +3167,7 @@
         0.0081
       ],
       "ext_torque_norm": 0.225,
-      "jitter_us": 54.86,
+      "jitter_us": 7.51,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3190,7 +3190,7 @@
         0.0021
       ],
       "ext_torque_norm": 0.145,
-      "jitter_us": 12.13,
+      "jitter_us": 95.17,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3213,7 +3213,7 @@
         0.0024
       ],
       "ext_torque_norm": 0.224,
-      "jitter_us": 21.96,
+      "jitter_us": 16.08,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3236,7 +3236,7 @@
         0.0146
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 250.0,
+      "jitter_us": 16.32,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3259,7 +3259,7 @@
         -0.0023
       ],
       "ext_torque_norm": 0.293,
-      "jitter_us": 139.99,
+      "jitter_us": 48.86,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3282,7 +3282,7 @@
         0.0042
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 52.4,
+      "jitter_us": 65.09,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3305,7 +3305,7 @@
         0.0035
       ],
       "ext_torque_norm": 0.087,
-      "jitter_us": 48.69,
+      "jitter_us": 104.66,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3328,7 +3328,7 @@
         -0.0064
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 25.02,
+      "jitter_us": 53.41,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3351,7 +3351,7 @@
         0.0063
       ],
       "ext_torque_norm": 0.163,
-      "jitter_us": 131.74,
+      "jitter_us": 101.61,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3374,7 +3374,7 @@
         0.0017
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 121.59,
+      "jitter_us": 26.7,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3397,7 +3397,7 @@
         0.001
       ],
       "ext_torque_norm": 0.225,
-      "jitter_us": 8.08,
+      "jitter_us": 193.07,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3420,7 +3420,7 @@
         0.0041
       ],
       "ext_torque_norm": 0.0,
-      "jitter_us": 25.52,
+      "jitter_us": 35.0,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3443,7 +3443,7 @@
         -0.0008
       ],
       "ext_torque_norm": 0.144,
-      "jitter_us": 37.47,
+      "jitter_us": 72.51,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3466,7 +3466,7 @@
         -0.001
       ],
       "ext_torque_norm": 0.328,
-      "jitter_us": 8.64,
+      "jitter_us": 87.52,
       "halted": true,
       "snapshot_triggered": true
     },
@@ -3489,7 +3489,7 @@
         -0.0092
       ],
       "ext_torque_norm": 0.241,
-      "jitter_us": 11.92,
+      "jitter_us": 158.38,
       "halted": true,
       "snapshot_triggered": true
     }

@@ -295,3 +295,98 @@ export interface ParsedRtIsolationDataset {
   report: RtIsolationAbReport;
   sourceName: string;
 }
+
+// Phase 3A (#150): Apples-to-Apples devb-ram vs dev-zram & 2x SIGKILL Crash-Restart Proof
+export interface BaselineDeviceBench {
+  device: string;
+  write_mb_s: number;
+  read_mb_s: number;
+  p50_write_us: number;
+  p99_write_us: number;
+  p50_read_us: number;
+  p99_read_us: number;
+  crc32_ok: boolean;
+}
+
+export interface BaselineWorkloadComparison {
+  workload: string;
+  description: string;
+  throughput_8mib: {
+    devb_ram: BaselineDeviceBench;
+    dev_zram: BaselineDeviceBench;
+    write_throughput_delta_pct: number;
+    read_throughput_delta_pct: number;
+  };
+  capacity_in_16mib_ram: {
+    reserved_physical_ram_mib: number;
+    devb_ram_logical_bytes: number;
+    devb_ram_logical_mib: number;
+    devb_ram_stop_errno: number;
+    dev_zram_logical_bytes: number;
+    dev_zram_logical_mib: number;
+    dev_zram_enospc_hit: boolean;
+    dev_zram_stop_errno: number;
+    capacity_multiplier: number;
+    zram_slab_arena_bytes: number;
+    zram_slab_used_bytes_at_enospc: number;
+    zram_runtime_malloc_calls: number;
+  };
+}
+
+export interface BaselineVsDevbRamReport {
+  measured_on: string;
+  comparison: string;
+  physical_ram_reservation_bytes: number;
+  physical_ram_reservation_mib: number;
+  drivers: {
+    devb_ram: string;
+    dev_zram: string;
+  };
+  workloads: Record<string, BaselineWorkloadComparison>;
+}
+
+export interface ParsedBaselineDataset {
+  report: BaselineVsDevbRamReport;
+  sourceName: string;
+}
+
+export interface CrashIsolationReport {
+  measured_on: string;
+  test_name: string;
+  topology: {
+    num_cpu: number;
+    rt_core: number;
+    rt_prio: number;
+    period_us: number;
+    cycles: number;
+    mlockall_active: boolean;
+    zram_runmask: string;
+  };
+  fault_injection: {
+    signal: string;
+    crashes_injected: number;
+    restarts_succeeded: number;
+    kernel_panic: boolean;
+    daemon_pids: number[];
+    restart_1_recovery_ms: number;
+    restart_2_recovery_ms: number;
+    mean_restart_recovery_ms: number;
+    client_write_batches_succeeded: number;
+    client_clean_errors_observed: number;
+    post_restart_io_verified: boolean;
+    post_restart_verify_output: string;
+    post_restart_runtime_malloc_calls: number;
+  };
+  rt_control_loop_impact: {
+    p50_jitter_us: number;
+    p99_jitter_us: number;
+    max_jitter_us: number;
+    mean_jitter_us: number;
+    deadline_misses: number;
+  };
+}
+
+export interface ParsedCrashIsolationDataset {
+  report: CrashIsolationReport;
+  sourceName: string;
+}

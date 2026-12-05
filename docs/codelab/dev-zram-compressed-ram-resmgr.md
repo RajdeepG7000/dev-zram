@@ -3,7 +3,7 @@ title: Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0
 summary: Build, cross-compile, sandbox, mount, and trace a zero-runtime-malloc compressed RAM block/storage resource manager on QNX OS 8.0 using liblz4, background libzstd compaction, Copy-on-Write snapshots, and fs-qnx6.
 categories: Storage & Hardware
 tags: intermediate
-platforms: QEMU, Raspberry Pi 5
+platforms: QEMU (x86_64)
 published: 2026-12-05
 featured: false
 status: published
@@ -28,6 +28,7 @@ On QNX OS 8.0, device drivers and storage layers run as isolated user-space proc
 - How to design a zero-runtime-`malloc` 4 KiB page store backed by a startup `mmap()` 12-class slab arena (`128..4096 B`), stack-allocated `liblz4` (`<lz4/lz4.h>`), pre-warmed `libzstd` (`<zstd/zstd.h>`), 16 `PTHREAD_PRIO_INHERIT` lock stripes, `_NTO_TCTL_RUNMASK` core pinning, and microsecond Copy-on-Write (`CoW`) snapshots.
 - How to satisfy `devb-loopback` and `io-blk.so` contracts (`IOFUNC_PC_SYNC_IO`, `io_sync`, `S_IFREG` geometry, `DCMD_CAM_DEVINFO`, `SH_DENYNO`) to mount a power-safe **`fs-qnx6.so`** filesystem at `/mnt/zram`.
 - How to write, cross-compile with `qcc`, and test your own Copy-on-Write snapshot C client (`examples/hello_cow_snap.c`) and decode `tracelogger` `.kev` kernel traces with `traceprinter`.
+- How to benchmark honestly against QNX's stock `devb-ram` with the same reserved RAM, and how a QNX user-space driver survives `SIGKILL` and restarts without disturbing a real-time loop.
 
 ## Prerequisites
 Duration: 3:00
@@ -142,7 +143,7 @@ Each full-page 4 KiB write runs compression **outside** the stripe mutex before 
 3. **Raw Fallback (`ZRAM_PAGE_RAW`):** Already-compressed media (PNG/JPEG, H.264) or high-entropy streams (`>= 4032` bytes) claim a `4096 B` slab slot with zero header expansion.
 4. **CoW-Safe Idle `libzstd` Compaction (`ZRAM_PAGE_ZSTD`):** Under `--bg-zstd`, a Priority-8 background thread uses pre-allocated `ZSTD_CCtx` / `ZSTD_DCtx` contexts (`<zstd/zstd.h>`, level 3) with the stripe lock dropped, skipping `ZRAM_SLOT_BLOB_SHARED` slots so background compaction never breaks Copy-on-Write sharing with `/dev/zram0.snap`.
 
-*(Note on `16` vs `64` stripes: On QNX 8.0, `PTHREAD_PRIO_INHERIT` mutexes trap into `procnto` via `SyncMutexLock`. Using `16` stripes stays `4x` our 4-thread pool while cutting device-wide CoW snapshot kernel traps `4x` down to `1–13 us`.)*
+*(Note on `16` vs `64` stripes: On QNX 8.0, `PTHREAD_PRIO_INHERIT` mutexes trap into `procnto` via `SyncMutexLock`. Using `16` stripes stays `4x` our 4-thread pool while cutting device-wide snapshot kernel traps `4x`, keeping CoW snapshots `< 50 us` worst-case measured: `1 us` idle, `5 us` in `zram-bench`, `15.0 us` in the arm episode, `46 us` under 162k-write saturation.)*
 
 > aside positive
 > **Scope of caller-priority awareness:** On direct writes to `/dev/zram0`, `zram_io_write` reads `ctp->info.priority` (`>= --rt-prio-cutoff`, default `15`) to count real-time fast-path writes (`rt_fastpath_writes`). Writes routed through a mounted filesystem (`/mnt/zram`) arrive from `devb-loopback` / `io-blk.so` worker threads and carry the block driver's priority rather than the original caller's priority.
@@ -177,7 +178,7 @@ Run the host Linux `gcc` unit and 50,000-operation variable-entropy churn suite 
 make test-host
 ```
 
-Next, cross-compile all five QNX 8.0 binaries (`dev-zram`, `zramctl`, `zram-bench`, `hello-cow-snap`, and `qnx-arm-rt-ctrl`) with `qcc` (`12.2.0`) for both `x86_64` (QEMU) and `aarch64le` (Raspberry Pi 5; see `packaging/dev_zram_ifs.build` for embedded `mkifs` integration):
+Next, cross-compile all six QNX 8.0 programs (`dev-zram`, `zramctl`, `zram-bench`, `hello-cow-snap`, `test-store-qnx`, and `qnx-arm-rt-ctrl`) with `qcc` (`12.2.0`) for both `x86_64` (QEMU) and `aarch64le` (`12` binaries total; see `packaging/dev_zram_ifs.build` for embedded `mkifs` integration). The `aarch64le` builds are cross-compiled cleanly (e.g., for Raspberry Pi 5); this codelab runtime-verifies on QNX OS 8.0 `x86_64` QEMU + KVM only.
 
 ```bash
 set +u
@@ -302,7 +303,7 @@ To mount QNX's power-safe **`fs-qnx6.so`** filesystem atop `/dev/zram0` via **`d
 1. **`IOFUNC_PC_SYNC_IO` and `io_sync`:** `devb-loopback` validates `fpathconf(_PC_SYNC_IO)` and calls `fsync()` during `setupfd()`. Returning `EOK` from `io_sync` prevents read-only fallback or `EINVAL`.
 2. **`S_IFREG` geometry and `DCMD_CAM_DEVINFO`:** Advertising `S_IFREG | 0660` with `st_blocks = disksize_bytes / 512` and handling `DCMD_CAM_DEVINFO` (`DEV_NON_ROTATING`, 4096-byte sectors) avoids `devb-loopback`'s `S_IFBLK` `st_size >> 9` miscalculation.
 3. **512-byte sector-0 boot probe:** Supporting sub-page `_IO_XTYPE_OFFSET` reads (`pread(fd, buf, 512, 0)`) and multi-IOV scatter-gather transfers satisfies `mkqnx6fs` and `io-blk` cache flushes.
-4. **`SH_DENYNO` concurrent access:** Allows `zramctl status /dev/zram0` to query compression metrics (`7.82x` ratio / `83.71%` net RAM saved in `qnx6_mount_verify.txt`) while `/mnt/zram` remains mounted.
+4. **`SH_DENYNO` concurrent access:** Allows `zramctl status /dev/zram0` to query compression metrics (`7.82x` payload ratio / `83.71%` fewer slab bytes than logical data in `qnx6_mount_verify.txt`) while `/mnt/zram` remains mounted.
 
 With `/tmp/qnx_stage` in `PATH` and `LD_LIBRARY_PATH` (from `./scripts/stage_qnx_guest.sh`), run on the QNX 8.0 target:
 
@@ -347,14 +348,69 @@ t:0x1280fabd69 CPU:00 USREVENT :EVENT:101        STR:"zram read off=0xe8000 len=
 t:0x1280fad58b CPU:00 KER_CALL :MSG_REPLYV/15    ret_val:0
 ```
 
+## Proving It: devb-ram Baseline and SIGKILL Crash-Restart
+Duration: 4:00
+
+Claims need baselines. This step compares `dev-zram` against QNX's stock uncompressed `devb-ram` driver **with the same reserved RAM**, runs the unit tests natively on QNX, and kills `dev-zram` mid-write.
+
+> aside positive
+> **Same reservation, more data:** Both `devb-ram` and `dev-zram` reserve and prefault their full arena upfront, and `dev-zram` makes zero runtime `malloc` calls afterward. The win is more logical data stored per reserved MiB, not a smaller boot-time RAM footprint.
+
+Run the three automated proofs from your host:
+
+```bash
+./scripts/verify_qnx_target_tests.sh     # test-store-qnx natively on QNX 8.0
+./scripts/verify_baseline_vs_devbram.sh  # 16 MiB devb-ram vs 16 MiB dev-zram
+./scripts/verify_crash_isolation.sh      # 2x SIGKILL while a 500 Hz loop runs on Core 1
+```
+
+To try the baseline by hand on the target, start a `16 MiB` `devb-ram` (`capacity` is in 512-byte blocks) and a `16 MiB`-limited `dev-zram`, then fill each with the same real file until it is full using `zram-bench --raw-bench`, which makes no `zram`-specific `devctl()` calls:
+
+```sh
+slog2info > /tmp/payload_slog2.bin   # real QNX log data as the fill source
+ls /dev/hd*                      # note existing disks; never write to the root disk /dev/hd0
+devb-ram blk cache=512k,delwri=0 ram capacity=32768 &
+ls /dev/hd*                      # the NEW node is devb-ram (/dev/hd1 on the codelab QEMU image)
+
+zram-bench --raw-bench /dev/hd1 --file /tmp/payload_slog2.bin --fill-enospc --output /tmp/devbram_fill.json
+
+dev-zram --device /dev/zram0 --size 128M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --daemon
+zram-bench --raw-bench /dev/zram0 --file /tmp/payload_slog2.bin --fill-enospc --output /tmp/zram_fill.json
+```
+
+Measured results (`examples/real_qnx8_qemu/baseline_vs_devbram_report.json`, measured on QNX 8.0 QEMU + KVM):
+
+| Workload (`16 MiB` reserved each) | `devb-ram` stored | `dev-zram` stored | Write throughput | Read throughput |
+| :--- | :--- | :--- | :--- | :--- |
+| Live QNX `slog2info` logs | `16.0 MiB` | **`46.64 MiB` (`2.92x`)** | `104.87 -> 111.57 MB/s` (`+6.39%`) | `137.39 -> 119.85 MB/s` (`-12.77%`) |
+| Mixed `slog2` + trace + `procnto-smp-instr` ELF | `16.0 MiB` | **`27.12 MiB` (`1.70x`)** | `113.57 -> 90.70 MB/s` (`-20.14%`) | `137.25 -> 122.86 MB/s` (`-10.48%`) |
+
+Now kill the driver. Because `dev-zram` is an ordinary QNX process, `SIGKILL` affects only that process; clients see a clean error, and a restart brings `/dev/zram0` back:
+
+```sh
+slay -f -s SIGKILL dev-zram
+ls /dev/zram0*                   # gone: the pathname registrations vanish with the process
+dev-zram --device /dev/zram0 --size 64M --mem-limit 16M --bg-zstd --runmask 0x1 --daemon
+ls /dev/zram0*                   # back online
+```
+
+In `examples/real_qnx8_qemu/crash_isolation_report.json`, `2` forced crashes (`dev-zram` PIDs `1228822 -> 1658904 -> 2121752`) recovered in `21.76 ms` and `22.75 ms` (mean `22.26 ms`) with `post_restart_io_verified = true` and `kernel_panic = false`, while the Core-1 `500 Hz` loop recorded **`0` deadline misses** (`p50 = 43.46 us`, `p99 = 212.79 us`, `max = 1,068.85 us`).
+
+The native unit run (`examples/real_qnx8_qemu/qnx_target_unit_tests.txt`) ends with:
+
+```text
+       -> PASS: 50,000 ops | classes=12/12 | enospc_reclaims=286 | slab=262144/262144B (100% refill -> 0B reset) | runtime_malloc_calls=0 | glibc_heap_delta=0B
+=== ALL v2 TESTS PASSED (100%, target=QNX) ===
+```
+
 ## Optional Preview: Core-Isolated Robot Flight Recorder
 Duration: 2:00
 
 `src/qnx_arm_rt_ctrl.c` and `demos/physical_ai_arm/` demonstrate how a hard real-time loop stays isolated on Core 1 while streaming simulated 6-DOF robot episodes into `dev-zram` on Core 0:
 
 - **Thread 1 (Network Bridge, `SCHED_OTHER` Priority 10, Core 0):** Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (`100 Hz`).
-- **Thread 2 (Wired QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`, `--rt-core 1`):** Wires memory with `mlockall(MCL_CURRENT | MCL_FUTURE)` + stack/buffer prefaulting, performs **zero socket, file, or `snprintf` I/O**, and pushes 256-byte binary headers into a lock-free SPSC ring (`2,995` frames @ `500 Hz`, `p50=53.47 us`, `p99=295.54 us`, `max=1,034.33 us < 2,000 us`, `0` missed deadlines, `0` SPSC drops, `0.37 us` QNX-internal halt on grounded linear-rail safety bumper pylon contact at `t=3.99 s` / `61.40 N·m`; A/B isolation `p99` delta `+8.90 us` under `162,816` Core-0 writes + `20,096` reads, measured on QNX 8.0 QEMU + KVM).
-- **Thread 3 (Recorder, `SCHED_FIFO` Priority 16, Core 0):** Formats the 4 KiB CRC32 frames, writes directly to `/dev/zram0` (`2,995/2,995` `rt_fastpath_writes`, `8,388,608 B -> 1,992,288 B` = `4.21x`, `0 B` flash), and triggers `DCMD_ZRAM_SNAPSHOT` (`13.0 us`, `947` CoW faults) on collision so `1,500` pre-collision frames replay byte-exact from `/dev/zram0.snap` (captured in `examples/real_qnx8_qemu/arm_demo_backup.mp4`: `1280x720 @ 30 FPS`, `9.50 s`, `285` frames, `0.98 MiB`).
+- **Thread 2 (Wired QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`, `--rt-core 1`):** Wires memory with `mlockall(MCL_CURRENT | MCL_FUTURE)` + stack/buffer prefaulting, performs **zero socket, file, or `snprintf` I/O**, and pushes 256-byte binary headers into a lock-free SPSC ring (`2,995` frames @ `500 Hz`, `p50=45.80 us`, `p99=188.69 us`, `max=1,073.56 us < 2,000 us`, `0` missed deadlines, `0` SPSC drops, `0.17 us` QNX-internal halt when a simulated rail-mounted safety bumper contacts the arm at `t=3.99 s`; A/B isolation `p99` delta `+8.90 us` under `162,816` Core-0 writes + `20,096` reads, measured on QNX 8.0 QEMU + KVM).
+- **Thread 3 (Recorder, `SCHED_FIFO` Priority 16, Core 0):** Formats the 4 KiB CRC32 frames, writes directly to `/dev/zram0` (`2,995/2,995` `rt_fastpath_writes`, `8,388,608 B -> 1,992,179 B` = `4.21x`, `0 B` flash), and triggers `DCMD_ZRAM_SNAPSHOT` (`15.0 us`, `947` CoW faults) on collision so `1,500` pre-collision frames replay byte-exact from `/dev/zram0.snap` (captured in `examples/real_qnx8_qemu/arm_demo_backup.mp4`: `1280x720 @ 30 FPS`, `9.50 s`, `285` frames, `0.98 MiB`).
 
 ```bash
 ./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify
@@ -374,8 +430,8 @@ cd ~/projects/dev-zram
 ### Choosing the right workloads for `dev-zram`
 
 - **Strong fit:** Structured `slog2` logs, `.kev` and decoded kernel traces, CAN/sensor telemetry frames, ELF binaries, crash core dumps (`dumper`), and state/trajectory ring buffers.
-- **Poor fit (`~1.0x`):** Already-compressed camera JPEG frames, PNGs, H.264/H.265 video streams, or encrypted archives — `dev-zram` detects `>= 4032 B` LZ4 output and stores these in raw 4 KiB slab slots without size expansion, but they do not save RAM.
+- **Poor fit (`~1.0x`):** Already-compressed camera JPEG frames, PNGs, H.264/H.265 video streams, or encrypted archives — `dev-zram` detects `>= 4032 B` LZ4 output and stores these in raw 4 KiB slab slots without size expansion, but they add no capacity beyond `devb-ram`.
 
-### Deploying to Raspberry Pi 5 (`aarch64le`)
+### Trying `aarch64le` hardware
 
-Copy `build/aarch64le/{dev-zram,zramctl,zram-bench,hello-cow-snap}` (or integrate `packaging/dev_zram_ifs.build` into `mkifs`) onto your Raspberry Pi 5 running QNX OS 8.0 and start `dev-zram` with the exact same CLI flags!
+The `aarch64le` binaries are cross-compiled cleanly (e.g., for Raspberry Pi 5), but this codelab runtime-verifies on QNX OS 8.0 `x86_64` QEMU + KVM only. To experiment on an `aarch64le` QNX OS 8.0 board, copy `build/aarch64le/{dev-zram,zramctl,zram-bench,hello-cow-snap,test-store-qnx}` (or integrate `packaging/dev_zram_ifs.build` into `mkifs`), run `test-store-qnx` first, and re-measure timings on your hardware rather than reusing the QEMU numbers.

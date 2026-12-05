@@ -8,6 +8,7 @@ import {
   Grid,
   HardDrive,
   LayoutGrid,
+  Scale,
   Server,
   ShieldCheck,
   TerminalSquare,
@@ -17,16 +18,24 @@ import bundledRealDataJson from './data/real_qnx8_real_data_report.json';
 import bundledReportJson from './data/real_qnx8_zram_report.json';
 import bundledPhysicalAiJson from './data/real_qnx8_physical_ai_report.json';
 import bundledRtIsolationJson from './data/real_qnx8_rt_isolation_ab_report.json';
+import bundledBaselineJson from './data/real_qnx8_baseline_vs_devbram_report.json';
+import bundledCrashJson from './data/real_qnx8_crash_isolation_report.json';
 import {
+  isBaselineVsDevbRamReportJson,
+  isCrashIsolationReportJson,
   isPhysicalAiReportJson,
   isRealDataReportJson,
   isRtIsolationReportJson,
+  parseBaselineVsDevbRamReport,
+  parseCrashIsolationReport,
   parsePhysicalAiReport,
   parseRealDataReport,
   parseRtIsolationReport,
   parseZramInput,
 } from './utils/reportParser.ts';
 import type {
+  ParsedBaselineDataset,
+  ParsedCrashIsolationDataset,
   ParsedPhysicalAiDataset,
   ParsedRealDataDataset,
   ParsedRtIsolationDataset,
@@ -37,6 +46,7 @@ import { RealDataBenchmarks } from './components/RealDataBenchmarks.tsx';
 import { PageTableHeatmap } from './components/PageTableHeatmap.tsx';
 import { PhysicalAiReplayPanel } from './components/PhysicalAiReplayPanel.tsx';
 import { RtIsolationComparison } from './components/RtIsolationComparison.tsx';
+import { BaselineAndCrashProof } from './components/BaselineAndCrashProof.tsx';
 import { WorkloadProfileComparison } from './components/WorkloadProfileComparison.tsx';
 import { EcuMemoryCalculator } from './components/EcuMemoryCalculator.tsx';
 import { ReportDropLoader } from './components/ReportDropLoader.tsx';
@@ -44,6 +54,7 @@ import { ReportDropLoader } from './components/ReportDropLoader.tsx';
 type StudioView =
   | 'all'
   | 'real-data'
+  | 'baseline-crash'
   | 'rt-isolation'
   | 'heatmap'
   | 'physical-ai'
@@ -52,6 +63,7 @@ type StudioView =
 const STUDIO_TABS: { id: StudioView; label: string; icon: React.ReactNode }[] = [
   { id: 'all', label: 'All Views', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
   { id: 'real-data', label: 'Real-Data', icon: <Database className="w-3.5 h-3.5" /> },
+  { id: 'baseline-crash', label: 'Baseline & Crash Proof', icon: <Scale className="w-3.5 h-3.5" /> },
   { id: 'rt-isolation', label: 'A/B RT Isolation', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
   { id: 'heatmap', label: '4 KiB Heatmap', icon: <Grid className="w-3.5 h-3.5" /> },
   { id: 'physical-ai', label: 'Physical AI Replay', icon: <Zap className="w-3.5 h-3.5" /> },
@@ -88,12 +100,30 @@ export const App: React.FC = () => {
   const [customRealData, setCustomRealData] = useState<ParsedRealDataDataset | null>(null);
   const [customDataset, setCustomDataset] = useState<ParsedZramDataset | null>(null);
   const [customPhysicalAi, setCustomPhysicalAi] = useState<ParsedPhysicalAiDataset | null>(null);
+  const defaultBaseline = useMemo<ParsedBaselineDataset>(() => {
+    return parseBaselineVsDevbRamReport(
+      JSON.stringify(bundledBaselineJson),
+      'real_qnx8_baseline_vs_devbram_report.json'
+    );
+  }, []);
+
+  const defaultCrash = useMemo<ParsedCrashIsolationDataset>(() => {
+    return parseCrashIsolationReport(
+      JSON.stringify(bundledCrashJson),
+      'real_qnx8_crash_isolation_report.json'
+    );
+  }, []);
+
   const [customRtIsolation, setCustomRtIsolation] = useState<ParsedRtIsolationDataset | null>(null);
+  const [customBaseline, setCustomBaseline] = useState<ParsedBaselineDataset | null>(null);
+  const [customCrash, setCustomCrash] = useState<ParsedCrashIsolationDataset | null>(null);
 
   const activeRealData = customRealData ?? defaultRealData;
   const activeDataset = customDataset ?? defaultDataset;
   const activePhysicalAi = customPhysicalAi ?? defaultPhysicalAi;
   const activeRtIsolation = customRtIsolation ?? defaultRtIsolation;
+  const activeBaseline = customBaseline ?? defaultBaseline;
+  const activeCrash = customCrash ?? defaultCrash;
   const { report } = activeDataset;
 
   const anyPlaceholder =
@@ -102,6 +132,14 @@ export const App: React.FC = () => {
   const handleLoadRawText = (rawText: string, sourceName: string) => {
     if (isRealDataReportJson(rawText)) {
       setCustomRealData(parseRealDataReport(rawText, sourceName));
+      return;
+    }
+    if (isBaselineVsDevbRamReportJson(rawText)) {
+      setCustomBaseline(parseBaselineVsDevbRamReport(rawText, sourceName));
+      return;
+    }
+    if (isCrashIsolationReportJson(rawText)) {
+      setCustomCrash(parseCrashIsolationReport(rawText, sourceName));
       return;
     }
     if (isRtIsolationReportJson(rawText)) {
@@ -120,6 +158,8 @@ export const App: React.FC = () => {
     setCustomDataset(null);
     setCustomPhysicalAi(null);
     setCustomRtIsolation(null);
+    setCustomBaseline(null);
+    setCustomCrash(null);
   };
 
   const showSection = (view: Exclude<StudioView, 'all'>) =>
@@ -232,11 +272,20 @@ export const App: React.FC = () => {
         {/* KPI Summary Strip (shown in All, Real-Data, RT Isolation, and Heatmap views) */}
         {(activeView === 'all' ||
           activeView === 'real-data' ||
+          activeView === 'baseline-crash' ||
           activeView === 'rt-isolation' ||
           activeView === 'heatmap') && <KpiSummaryStrip summary={report.summary} />}
 
         {/* 1. Real-Data Benchmarks Primary View */}
         {showSection('real-data') && <RealDataBenchmarks dataset={activeRealData} />}
+
+        {/* 1B. Apples-to-Apples devb-ram Baseline & 2x SIGKILL Crash-Restart Proof */}
+        {showSection('baseline-crash') && (
+          <BaselineAndCrashProof
+            baselineDataset={activeBaseline}
+            crashDataset={activeCrash}
+          />
+        )}
 
         {/* 2. Freedom-From-Interference A/B RT Isolation Jitter Comparison */}
         {showSection('rt-isolation') && <RtIsolationComparison dataset={activeRtIsolation} />}
@@ -271,7 +320,7 @@ export const App: React.FC = () => {
               customRealData !== null ||
               customDataset !== null ||
               customPhysicalAi !== null ||
-              customRtIsolation !== null
+              customRtIsolation !== null || customBaseline !== null || customCrash !== null
             }
             onLoadRawText={handleLoadRawText}
             onResetToBundled={handleResetAll}
