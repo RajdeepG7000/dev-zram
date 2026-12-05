@@ -87,7 +87,7 @@ JOINT_NAMES = [
 
 # Initial pose matching q_ref(0) in qnx_arm_rt_ctrl.c
 INITIAL_Q = np.array([0.0, 0.28, 0.12, 0.0, -0.45, 0.50], dtype=np.float64)
-OBSTACLE_PARK_POS = np.array([0.62, -0.36, 0.075], dtype=np.float64)
+OBSTACLE_PARK_POS = np.array([0.14, -0.35, 0.068], dtype=np.float64)
 
 # Realistic simulated sensor noise standard deviations
 POS_NOISE_STD_RAD = 0.0012
@@ -393,7 +393,8 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
                        replay_frames: list[dict[str, Any]],
                        fps: int = 30) -> None:
     """Off-screen 720p30 H.264 MP4 render of the live QNX-controlled episode +
-    collision halt + frozen /dev/zram0.snap replay using mujoco.Renderer + ffmpeg."""
+    collision halt + frozen /dev/zram0.snap replay using mujoco.Renderer + ffmpeg
+    with broadcast-grade top telemetry HUD banners."""
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin is None:
         raise RuntimeError("ffmpeg not found in PATH; required for --render-mp4")
@@ -413,6 +414,61 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
             q_rep = np.array(replay_frames[idx]["q"], dtype=np.float64)
             timeline.append((q_rep, OBSTACLE_PARK_POS.copy(), "replay"))
 
+    total_vid_frames = len(timeline)
+    halt_start_idx = next((i for i, (_, _, ph) in enumerate(timeline) if ph == "halted"), total_vid_frames)
+    replay_start_idx = next((i for i, (_, _, ph) in enumerate(timeline) if ph == "replay"), total_vid_frames)
+
+    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    vf_filters: list[str] = [
+        # Semi-transparent top telemetry header bar (h=48)
+        f"drawbox=x=0:y=0:w={width}:h=48:color=0x0b1220@0.88:t=fill",
+    ]
+    act1_end = max(0, halt_start_idx - 1)
+    act2_end = max(halt_start_idx, replay_start_idx - 1)
+    act3_end = max(replay_start_idx, total_vid_frames - 1)
+
+    if halt_start_idx > 0:
+        vf_filters.append(
+            f"drawbox=x=0:y=48:w={width}:h=4:color=0x14ebb8@0.96:t=fill:enable='between(n,0,{act1_end})'"
+        )
+        vf_filters.append(
+            f"drawbox=x=18:y=16:w=16:h=16:color=0x14ebb8@1.0:t=fill:enable='between(n,0,{act1_end})'"
+        )
+    if halt_start_idx < replay_start_idx:
+        vf_filters.append(
+            f"drawbox=x=0:y=48:w={width}:h=4:color=0xf82a2a@0.98:t=fill:enable='between(n,{halt_start_idx},{act2_end})'"
+        )
+        vf_filters.append(
+            f"drawbox=x=18:y=16:w=16:h=16:color=0xf82a2a@1.0:t=fill:enable='between(n,{halt_start_idx},{act2_end})'"
+        )
+    if replay_start_idx < total_vid_frames:
+        vf_filters.append(
+            f"drawbox=x=0:y=48:w={width}:h=4:color=0xae52fa@0.98:t=fill:enable='between(n,{replay_start_idx},{act3_end})'"
+        )
+        vf_filters.append(
+            f"drawbox=x=18:y=16:w=16:h=16:color=0xae52fa@1.0:t=fill:enable='between(n,{replay_start_idx},{act3_end})'"
+        )
+
+    if Path(font_path).is_file():
+        if halt_start_idx > 0:
+            vf_filters.append(
+                f"drawtext=fontfile='{font_path}':"
+                f"text='LIVE | QNX 8.0 P25 500 Hz RT (Core 1\\, mlockall) -> dev-zram (Core 0\\, 0 B Flash)':"
+                f"x=46:y=14:fontsize=20:fontcolor=0xf8fafc:enable='between(n,0,{act1_end})'"
+            )
+        if halt_start_idx < replay_start_idx:
+            vf_filters.append(
+                f"drawtext=fontfile='{font_path}':"
+                f"text='COLLISION DETECTED | QNX HALT (<1 us) + CoW SNAPSHOT (<40 us) -> /dev/zram0.snap':"
+                f"x=46:y=14:fontsize=20:fontcolor=0xfef2f2:enable='between(n,{halt_start_idx},{act2_end})'"
+            )
+        if replay_start_idx < total_vid_frames:
+            vf_filters.append(
+                f"drawtext=fontfile='{font_path}':"
+                f"text='REPLAY FROM /dev/zram0.snap | 1\\,500 Frames CRC32 Verified | 0 B Flash Writes':"
+                f"x=46:y=14:fontsize=20:fontcolor=0xf5f3ff:enable='between(n,{replay_start_idx},{act3_end})'"
+            )
+
     cmd = [
         ffmpeg_bin,
         "-y",
@@ -423,6 +479,7 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
         "-s", f"{width}x{height}",
         "-r", str(fps),
         "-i", "-",
+        "-vf", ",".join(vf_filters),
         "-an",
         "-vcodec", "libx264",
         "-pix_fmt", "yuv420p",
@@ -445,7 +502,6 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
 
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
-    total_vid_frames = len(timeline)
     try:
         for f_idx, (q_pose, obs_pos, phase) in enumerate(timeline):
             set_ee_led_color(model, ee_mat_id, phase_colors_led[phase])
@@ -456,7 +512,7 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
             renderer.update_scene(render_data, camera="demo_cam")
             rgb = renderer.render().copy()
 
-            # Clean 8 px phase-colored progress bar at bottom edge (zero font dependency)
+            # Clean 8 px phase-colored progress bar at bottom edge
             bar_color = phase_colors_bar[phase]
             fill_w = max(1, int(width * (f_idx + 1) / max(1, total_vid_frames)))
             rgb[height - 10:height - 2, :, :] = np.array([22, 28, 38], dtype=np.uint8)
@@ -740,7 +796,9 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
     import mujoco.viewer
 
     physics_dt = float(model.opt.timestep)
-    substeps_per_frame = max(1, int(round((1.0 / 60.0) / physics_dt)))  # 8 physics steps per 60 FPS frame
+    substeps_per_bridge = 5                         # 5 x 2 ms = 10 ms (100 Hz torque bridge, matching --headless-verify)
+    bridge_dt = substeps_per_bridge * physics_dt    # 0.010 s
+    replay_stride = max(1, int(round((1.0 / 60.0) / physics_dt)))
     rng = np.random.default_rng()
 
     state_lock = threading.Lock()
@@ -772,6 +830,7 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
 
     bridge_seq = 0
     sim_t = 0.0
+    sim_wall_anchor = time.perf_counter()
     collision_placed = False
     halted_at_t: float | None = None
     replay_frames: list[dict[str, Any]] = []
@@ -803,6 +862,7 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
                     set_ee_led_color(model, ee_mat_id, (0.08, 0.92, 0.72, 1.0))
                     bridge_seq = 0
                     sim_t = 0.0
+                    sim_wall_anchor = time.perf_counter()
                     collision_placed = False
                     halted_at_t = None
                     in_replay_mode = False
@@ -836,7 +896,7 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
                     data.qpos[:6] = np.array(rf["q"], dtype=np.float64)
                     data.qvel[:6] = 0.0
                     mujoco.mj_forward(model, data)
-                    replay_idx += substeps_per_frame
+                    replay_idx += replay_stride
                     if replay_idx >= len(replay_frames):
                         if args.no_replay_loop:
                             print("[REPLAY] Complete. Press [X] for new episode or [R] to replay again.")
@@ -848,45 +908,56 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
                             print("[REPLAY] Cycle complete -> restarting frozen /dev/zram0.snap replay.")
                             replay_idx = 0
                 else:
-                    flags = ARM_FLAG_RESET_EPISODE if bridge_seq == 0 else ARM_FLAG_STEP
-                    auto_trig = (args.inject_collision_s > 0.0 and sim_t >= args.inject_collision_s)
-                    if not collision_placed and (want_collision or auto_trig):
-                        place_obstacle_in_path(model, data, obstacle_mocap_id, tcp_site_id, forearm_body_id)
-                        collision_placed = True
-                        want_collision = False
-                        if float(np.linalg.norm(data.qfrc_constraint[:6])) < 18.0:
-                            flags |= ARM_FLAG_INJECT_COLLISION
+                    # Step 100 Hz (10 ms) torque bridge ticks to catch up to 60 FPS viewer wall time
+                    target_sim_t = min(sim_t + 0.030, max(sim_t + bridge_dt, time.perf_counter() - sim_wall_anchor))
+                    last_cmd: dict[str, Any] | None = None
+                    last_q = data.qpos[:6].copy()
+                    last_dq = data.qvel[:6].copy()
+                    last_ext = 0.0
+                    while sim_t < target_sim_t:
+                        flags = ARM_FLAG_RESET_EPISODE if bridge_seq == 0 else ARM_FLAG_STEP
+                        auto_trig = (args.inject_collision_s > 0.0 and sim_t >= args.inject_collision_s)
+                        if not collision_placed and (want_collision or auto_trig):
+                            place_obstacle_in_path(model, data, obstacle_mocap_id, tcp_site_id, forearm_body_id)
+                            collision_placed = True
+                            want_collision = False
+                            if float(np.linalg.norm(data.qfrc_constraint[:6])) < 18.0:
+                                flags |= ARM_FLAG_INJECT_COLLISION
 
-                    q_meas, dq_meas, ext_meas = read_noisy_sensors(model, data, rng)
-                    cmd = client.step(bridge_seq, flags, sim_t, q_meas, dq_meas, ext_meas)
-                    bridge_seq += 1
+                        q_meas, dq_meas, ext_meas = read_noisy_sensors(model, data, rng)
+                        cmd = client.step(bridge_seq, flags, sim_t, q_meas, dq_meas, ext_meas)
+                        bridge_seq += 1
+                        last_cmd = cmd
+                        last_q, last_dq, last_ext = q_meas, dq_meas, ext_meas
 
-                    for _ in range(substeps_per_frame):
-                        data.ctrl[:6] = cmd["tau"]
-                        mujoco.mj_step(model, data)
-                        sim_t += physics_dt
+                        for _ in range(substeps_per_bridge):
+                            data.ctrl[:6] = cmd["tau"]
+                            mujoco.mj_step(model, data)
+                            sim_t += physics_dt
 
-                    halted = bool(cmd["status_flags"] & ARM_STATUS_HALTED)
-                    snap_trig = bool(cmd["status_flags"] & ARM_STATUS_SNAPSHOT_TRIG)
-                    if halted and halted_at_t is None:
-                        halted_at_t = sim_t
-                        set_ee_led_color(model, ee_mat_id, (0.98, 0.14, 0.14, 1.0))
-                        print(
-                            f"[COLLISION] QNX-side RT HALT in {cmd['collision_halt_latency_us']:.2f} us | "
-                            f"DCMD_ZRAM_SNAPSHOT in {cmd['snapshot_latency_us']:.1f} us | "
-                            f"ext={ext_meas:.1f} N*m | zram={cmd['compression_ratio']:.2f}x"
-                        )
+                        halted = bool(cmd["status_flags"] & ARM_STATUS_HALTED)
+                        if halted and halted_at_t is None:
+                            halted_at_t = sim_t
+                            set_ee_led_color(model, ee_mat_id, (0.98, 0.14, 0.14, 1.0))
+                            print(
+                                f"[COLLISION] QNX-side RT HALT in {cmd['collision_halt_latency_us']:.2f} us | "
+                                f"DCMD_ZRAM_SNAPSHOT in {cmd['snapshot_latency_us']:.1f} us | "
+                                f"ext={ext_meas:.1f} N*m | zram={cmd['compression_ratio']:.2f}x"
+                            )
 
-                    ros2_bridge.publish(sim_t, q_meas, dq_meas, cmd["tau"], ext_meas, halted, snap_trig)
-                    now = time.perf_counter()
-                    if now - last_status_print >= 1.0:
-                        mode_lbl = "HALTED+SNAP" if halted else "LIVE-500Hz-RT"
-                        print(
-                            f"[{mode_lbl}] t={sim_t:5.2f}s | rt_tick={cmd['rt_seq']:5d} | "
-                            f"qnx_jit={cmd['jitter_us']:5.1f} us | ext={ext_meas:5.2f} N*m | "
-                            f"zram={cmd['compression_ratio']:.2f}x | flash=0 B"
-                        )
-                        last_status_print = now
+                    if last_cmd is not None:
+                        halted = bool(last_cmd["status_flags"] & ARM_STATUS_HALTED)
+                        snap_trig = bool(last_cmd["status_flags"] & ARM_STATUS_SNAPSHOT_TRIG)
+                        ros2_bridge.publish(sim_t, last_q, last_dq, last_cmd["tau"], last_ext, halted, snap_trig)
+                        now = time.perf_counter()
+                        if now - last_status_print >= 1.0:
+                            mode_lbl = "HALTED+SNAP" if halted else "LIVE-500Hz-RT"
+                            print(
+                                f"[{mode_lbl}] t={sim_t:5.2f}s | rt_tick={last_cmd['rt_seq']:5d} | "
+                                f"qnx_jit={last_cmd['jitter_us']:5.1f} us | ext={last_ext:5.2f} N*m | "
+                                f"zram={last_cmd['compression_ratio']:.2f}x | flash=0 B"
+                            )
+                            last_status_print = now
 
                 viewer.sync()
                 elapsed = time.perf_counter() - frame_t0

@@ -4,14 +4,35 @@ set -euo pipefail
 echo "=== dev-zram: WSL2 + QNX SDP 8.0 Environment Verification ==="
 
 FAIL=0
+MISSING_APT=()
 
 check_cmd() {
   local name="$1"
+  local apt_pkg="${2:-}"
   if command -v "${name}" >/dev/null 2>&1; then
     echo "[OK]   ${name}: $(command -v "${name}")"
   else
     echo "[MISS] ${name} not found"
     FAIL=1
+    if [ -n "${apt_pkg}" ]; then
+      MISSING_APT+=("${apt_pkg}")
+    fi
+  fi
+}
+
+check_c_lib() {
+  local hdr="$1"
+  local libflag="$2"
+  local pkg="$3"
+  if command -v gcc >/dev/null 2>&1 && \
+     printf '#include <%s>\nint main(void){return 0;}\n' "${hdr}" | gcc -x c - -o /tmp/zram_env_probe.$$ "${libflag}" >/dev/null 2>&1; then
+    rm -f "/tmp/zram_env_probe.$$"
+    echo "[OK]   host <${hdr}> + ${libflag} (${pkg})"
+  else
+    rm -f "/tmp/zram_env_probe.$$"
+    echo "[MISS] host <${hdr}> or ${libflag} missing (install ${pkg})"
+    FAIL=1
+    MISSING_APT+=("${pkg}")
   fi
 }
 
@@ -33,19 +54,31 @@ else
   echo "[WARN] /dev/kvm not writable; QEMU will fall back to software emulation"
 fi
 
-echo "--- Host Build & Runtime Tools ---"
-check_cmd git
-check_cmd gcc
-check_cmd make
-check_cmd ssh
-check_cmd scp
-check_cmd qemu-system-x86_64
-check_cmd python3
+echo "--- Host Build, Compression & Runtime Tools ---"
+check_cmd git git
+check_cmd gcc build-essential
+check_cmd make build-essential
+check_cmd ssh openssh-client
+check_cmd scp openssh-client
+check_cmd qemu-system-x86_64 qemu-system-x86
+check_cmd python3 python3
+check_cmd lz4 lz4
+check_cmd ffmpeg ffmpeg
 check_cmd node
 check_cmd npm
 
+check_c_lib "lz4.h" "-llz4" "liblz4-dev"
+check_c_lib "zstd.h" "-lzstd" "libzstd-dev"
+
 if command -v python3 >/dev/null 2>&1; then
   echo "       python3 version: $(python3 --version)"
+  if python3 -m venv --help >/dev/null 2>&1; then
+    echo "[OK]   python3 -m venv (python3-venv)"
+  else
+    echo "[MISS] python3 -m venv unavailable (install python3-venv)"
+    FAIL=1
+    MISSING_APT+=("python3-venv")
+  fi
 fi
 
 if command -v node >/dev/null 2>&1; then
@@ -96,6 +129,13 @@ else
 fi
 
 if [ "${FAIL}" -ne 0 ]; then
+  if [ "${#MISSING_APT[@]}" -gt 0 ]; then
+    # Deduplicate apt package hints preserving order
+    APT_UNIQ="$(printf '%s\n' "${MISSING_APT[@]}" | awk '!seen[$0]++' | tr '\n' ' ')"
+    echo ""
+    echo "Install missing Ubuntu/WSL2 host packages with:"
+    echo "  sudo apt-get update && sudo apt-get install -y ${APT_UNIQ}"
+  fi
   echo "=== Environment check FAILED (missing required components). ==="
   exit 1
 fi

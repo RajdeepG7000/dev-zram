@@ -2,15 +2,16 @@ $ uname -a
 QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
 
 $ ls -la /dev/zram0*
--rw-rw----  1 root root 33554432 2026-12-05 06:51 /dev/zram0
--r--r--r--  1 root root 33554432 2026-12-05 06:51 /dev/zram0.snap
--r--r--r--  1 root root      795 2026-12-05 06:51 /dev/zram0.stats
+-rw-rw----  1 root root 33554432 2026-12-05 12:31 /dev/zram0
+-r--r--r--  1 root root 33554432 2026-12-05 12:31 /dev/zram0.snap
+-r--r--r--  1 root root      796 2026-12-05 12:31 /dev/zram0.stats
 
 $ pidin -p dev-zram
      pid tid name                         prio STATE          Blocked                     
-  913431   1 tmp/dev-zram                  10r SIGWAITINFO                                
-  913431   2 tmp/dev-zram                   8r CONDVAR        (0x3e5c48cf18)              
-  913431   3 tmp/dev-zram                  10r RECEIVE        1                           
-  913431   6 tmp/dev-zram                  10r RECEIVE        1                           
-  913431   7 tmp/dev-zram                  10r RECEIVE        1                           
-  913431   8 tmp/dev-zram                  10r RECEIVE        1                           
+ 1228823   1 tmp/dev-zram                  10r SIGWAITINFO                                
+ 1228823   2 tmp/dev-zram                   8r CONDVAR        (0x57f0c84ea8)              
+ 1228823   3 tmp/dev-zram                  10r RECEIVE        1                           
+ 1228823   4 tmp/dev-zram                  10r RECEIVE        1                           
+ 1228823   5 tmp/dev-zram                  10r RECEIVE        1                           
+ 1228823   6 tmp/dev-zram                  10r RECEIVE        1                           
+ 1228823   7 tmp/dev-zram                  10r RECEIVE        1                           

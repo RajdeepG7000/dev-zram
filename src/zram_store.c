@@ -57,6 +57,17 @@ static const uint16_t k_size_classes[ZRAM_NUM_SIZE_CLASSES] = {
     1536U, 2048U, 2560U, 3072U, 3584U, 4096U
 };
 
+/*
+ * Exact per-slot physical backing-page share (ZRAM_PAGE_SIZE / cap_slots).
+ * Classes with cap_slots == 1 (2560..4096 B) charge the full 4096 B backing
+ * page; cap_slots == 2 (1536, 2048 B) charge 2048 B, so slab_used_bytes
+ * accurately reflects physical 4 KiB frame consumption including tail slack.
+ */
+static const uint16_t k_slot_acct_bytes[ZRAM_NUM_SIZE_CLASSES] = {
+    128U,  256U,  409U,  512U,  819U,  1024U,
+    2048U, 2048U, 4096U, 4096U, 4096U, 4096U
+};
+
 /* Maps ((payload_size - 1) >> 7) in 0..31 directly to size class 0..11 in O(1) */
 static const uint8_t k_size_to_cls[32] = {
     0U,                                      /*   1..128  -> 128  */
@@ -264,7 +275,7 @@ static zram_blob_t *zram_slab_alloc_locked(zram_store_t *store, uint8_t state,
                                            uint16_t size, uint64_t reclaimable_bytes)
 {
     uint8_t cls = zram_size_to_class(size);
-    uint64_t slot_bytes = (uint64_t)k_size_classes[cls];
+    uint64_t slot_bytes = (uint64_t)k_slot_acct_bytes[cls];
 
     /* Enforce dynamic mem_limit_bytes first */
     if (store->mem_limit_bytes > 0ULL && slot_bytes > reclaimable_bytes) {
@@ -352,6 +363,7 @@ static void zram_slab_free_locked(zram_store_t *store, zram_blob_t *b)
     zram_slab_page_t *pg = &store->slab_pages[pg_idx];
     uint8_t cls = pg->cls;
     uint16_t cls_bytes = k_size_classes[cls];
+    uint16_t acct_bytes = k_slot_acct_bytes[cls];
     uint32_t slot_idx = (uint32_t)((byte_off & (ZRAM_PAGE_SIZE - 1U)) / cls_bytes);
 
     bool was_full = (pg->free_mask == 0U);
@@ -372,8 +384,8 @@ static void zram_slab_free_locked(zram_store_t *store, zram_blob_t *b)
         slab_partial_push_locked(store, cls, pg_idx);
     }
 
-    if (store->slab_used_bytes >= (uint64_t)cls_bytes) {
-        store->slab_used_bytes -= (uint64_t)cls_bytes;
+    if (store->slab_used_bytes >= (uint64_t)acct_bytes) {
+        store->slab_used_bytes -= (uint64_t)acct_bytes;
     } else {
         store->slab_used_bytes = 0ULL;
     }
@@ -852,7 +864,7 @@ static int zram_install_encoded_locked(zram_store_t *store, zram_slot_t *slot,
     const uint8_t old_flags = slot->flags;
     const bool blob_shared = (old_flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
     const uint64_t reclaimable_bytes = (old_blob != NULL && !blob_shared)
-        ? (uint64_t)k_size_classes[old_blob->cls] : 0ULL;
+        ? (uint64_t)k_slot_acct_bytes[old_blob->cls] : 0ULL;
 
     zram_blob_t *new_blob = NULL;
 
@@ -863,7 +875,7 @@ static int zram_install_encoded_locked(zram_store_t *store, zram_slot_t *slot,
         if (new_blob == NULL && old_blob != NULL && !blob_shared &&
             atomic_load_explicit(&old_blob->refcount, memory_order_acquire) == 1U) {
             uint8_t new_cls = zram_size_to_class(new_size);
-            uint64_t new_slot_bytes = (uint64_t)k_size_classes[new_cls];
+            uint64_t new_slot_bytes = (uint64_t)k_slot_acct_bytes[new_cls];
             bool within_limit = (store->mem_limit_bytes == 0ULL) ||
                 ((store->slab_used_bytes - reclaimable_bytes) + new_slot_bytes <=
                  store->mem_limit_bytes);
@@ -1412,7 +1424,7 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         zram_slot_t *slot = &store->slots[page_idx];
         if (slot->state != ZRAM_PAGE_COMPRESSED ||
             slot->blob == NULL ||
-            (slot->flags & ZRAM_SLOT_ZSTD_INELIGIBLE) != 0U ||
+            (slot->flags & (ZRAM_SLOT_ZSTD_INELIGIBLE | ZRAM_SLOT_BLOB_SHARED)) != 0U ||
             slot->size <= ZRAM_ZSTD_MIN_SAVING_BYTES ||
             (min_age_ns > 0ULL && now_ns > slot->write_ns &&
              (now_ns - slot->write_ns) < min_age_ns)) {
@@ -1448,11 +1460,10 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         }
 
         pthread_mutex_lock(stripe);
-        if (slot->blob == lz4_blob && slot->state == ZRAM_PAGE_COMPRESSED) {
+        if (slot->blob == lz4_blob && slot->state == ZRAM_PAGE_COMPRESSED &&
+            (slot->flags & ZRAM_SLOT_BLOB_SHARED) == 0U) {
             if (worth_saving) {
-                bool blob_shared = (slot->flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
-                uint64_t reclaim_bytes = blob_shared
-                    ? 0ULL : (uint64_t)k_size_classes[lz4_blob->cls];
+                uint64_t reclaim_bytes = (uint64_t)k_slot_acct_bytes[lz4_blob->cls];
 
                 pthread_mutex_lock(&store->acct_lock);
                 zram_blob_t *zblob = zram_slab_alloc_locked(
@@ -1467,11 +1478,8 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
                     slot->blob = zblob;
                     slot->size = (uint16_t)zsize;
                     slot->state = ZRAM_PAGE_ZSTD;
-                    slot->flags &= ~ZRAM_SLOT_BLOB_SHARED;
 
-                    if (!blob_shared) {
-                        zram_blob_release(store, lz4_blob, true);
-                    }
+                    zram_blob_release(store, lz4_blob, true);
                     pthread_mutex_unlock(&store->acct_lock);
 
                     atomic_fetch_add_explicit(&store->bg_compactions, 1ULL,
@@ -1572,6 +1580,10 @@ int zram_store_set_mem_limit(zram_store_t *store, uint64_t mem_limit_bytes)
         return EINVAL;
     }
     pthread_mutex_lock(&store->acct_lock);
+    if (mem_limit_bytes > store->slab_arena_bytes) {
+        pthread_mutex_unlock(&store->acct_lock);
+        return EINVAL;
+    }
     store->mem_limit_bytes = mem_limit_bytes;
     pthread_mutex_unlock(&store->acct_lock);
     return 0;

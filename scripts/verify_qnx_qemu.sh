@@ -30,7 +30,7 @@ fi
 
 QNX_X86_SYSROOT="${QNX_TARGET:-$HOME/qnx800/target/qnx}/x86_64"
 
-for bin in dev-zram zramctl zram-bench; do
+for bin in dev-zram zramctl zram-bench hello-cow-snap; do
   if [ ! -f "${BUILD_DIR}/${bin}" ]; then
     echo "Binary ${BUILD_DIR}/${bin} missing; invoking 'make qnx'..."
     make -C "${REPO_ROOT}" qnx
@@ -38,7 +38,7 @@ for bin in dev-zram zramctl zram-bench; do
   fi
 done
 
-for bin in dev-zram zramctl zram-bench; do
+for bin in dev-zram zramctl zram-bench hello-cow-snap; do
   if [ ! -f "${BUILD_DIR}/${bin}" ]; then
     echo "ERROR: Expected QNX x86_64 binary not found at ${BUILD_DIR}/${bin}"
     exit 1
@@ -87,14 +87,14 @@ if [ "${#STAGE_LIBS[@]}" -gt 0 ]; then
   scp "${SCP_OPTS[@]}" "${STAGE_LIBS[@]}" "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx_stage/lib/"
 fi
 
-DEPLOY_BINS=("${BUILD_DIR}/dev-zram" "${BUILD_DIR}/zramctl" "${BUILD_DIR}/zram-bench")
+DEPLOY_BINS=("${BUILD_DIR}/dev-zram" "${BUILD_DIR}/zramctl" "${BUILD_DIR}/zram-bench" "${BUILD_DIR}/hello-cow-snap")
 if [ -f "${BUILD_DIR}/qnx-arm-rt-ctrl" ]; then
   DEPLOY_BINS+=("${BUILD_DIR}/qnx-arm-rt-ctrl")
 fi
-scp "${SCP_OPTS[@]}" "${DEPLOY_BINS[@]}" "${TARGET_USER}@${TARGET_HOST}:/tmp/"
+scp "${SCP_OPTS[@]}" "${DEPLOY_BINS[@]}" "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx_stage/bin/"
 
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "chmod +x /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/qnx_stage/bin/* 2>/dev/null || true; [ -f /tmp/qnx-arm-rt-ctrl ] && chmod +x /tmp/qnx-arm-rt-ctrl || true; ln -sf libzstd.so.1 /tmp/qnx_stage/lib/libzstd.so; [ -f /tmp/qnx_stage/lib/liblz4.so.1 ] && ln -sf liblz4.so.1 /tmp/qnx_stage/lib/liblz4.so || true"
+  "chmod +x /tmp/qnx_stage/bin/* 2>/dev/null || true; for b in dev-zram zramctl zram-bench hello-cow-snap qnx-arm-rt-ctrl; do [ -f "/tmp/qnx_stage/bin/\$b" ] && ln -sf "/tmp/qnx_stage/bin/\$b" "/tmp/\$b" || true; done; ln -sf libzstd.so.1 /tmp/qnx_stage/lib/libzstd.so; [ -f /tmp/qnx_stage/lib/liblz4.so.1 ] && ln -sf liblz4.so.1 /tmp/qnx_stage/lib/liblz4.so || true"
 
 echo "=== Starting /tmp/dev-zram v2 (--size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --trace) ==="
 ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_START'
@@ -104,7 +104,7 @@ export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:
 (
   trap '' HUP
   /tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 \
-    --bg-zstd --rt-prio-cutoff 15 --trace </dev/null >/tmp/dev-zram.log 2>&1 &
+    --bg-zstd --rt-prio-cutoff 15 --runmask 0x1 --trace </dev/null >/tmp/dev-zram.log 2>&1 &
 )
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   if [ -e /dev/zram0 ] && [ -e /dev/zram0.stats ]; then
@@ -242,14 +242,11 @@ echo "=== [4/6] Capturing /dev/zram0.stats ==="
 ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
   "cat /dev/zram0.stats" > "${OUT_DIR}/zram0_stats.txt"
 
-echo "=== [5/6] Capturing zramctl snapshot & status (human + --json) ==="
+echo "=== [5/8] Capturing zramctl status (human + --json) from identical snapshot generation ==="
 ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_ZRAMCTL' > "${OUT_DIR}/zramctl_status.txt"
 set -e
 export PATH="/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
 export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}"
-echo "$ zramctl snapshot /dev/zram0"
-/tmp/zramctl snapshot /dev/zram0
-echo ""
 echo "$ zramctl status /dev/zram0"
 /tmp/zramctl status /dev/zram0
 echo ""
@@ -257,7 +254,7 @@ echo "$ zramctl status /dev/zram0 --json"
 /tmp/zramctl status /dev/zram0 --json
 REMOTE_ZRAMCTL
 
-echo "=== [6/6] Capturing 2-second QNX 8.0 kernel trace via /system/bin/tracelogger ==="
+echo "=== [6/8] Capturing 2-second QNX 8.0 kernel trace via /system/bin/tracelogger ==="
 ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_TRACE'
 set -e
 export PATH="/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
@@ -293,6 +290,24 @@ if ! command -v traceprinter >/dev/null 2>&1; then
 fi
 
 traceprinter -f "${TMP_KEV}" -o "${TMP_TXT}"
+
+echo "=== [7/8] Verifying standalone Codelab client hello-cow-snap on QNX 8.0 ==="
+ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_HELLO' | tee "${OUT_DIR}/hello_cow_snap_output.txt"
+set -e
+export PATH="/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
+export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}"
+/tmp/zramctl reset /dev/zram0 >/dev/null
+echo "$ /tmp/hello-cow-snap"
+/tmp/hello-cow-snap
+REMOTE_HELLO
+
+echo "=== [8/8] Capturing native QNX 8.0 slog2info entries from dev-zram ==="
+ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_SLOG2' | tee "${OUT_DIR}/slog2_zram_excerpt.txt"
+set -e
+export PATH="/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
+echo "$ slog2info | grep -i dev-zram"
+slog2info | grep -i -E "dev-zram|dev_zram|zram0" | tail -n 30
+REMOTE_SLOG2
 
 echo "=== Validating v2 QNX 8.0 outputs and extracting 120-line kernel trace excerpt ==="
 python3 - "${OUT_DIR}" "${TMP_TXT}" <<'PY_VERIFY'
@@ -383,7 +398,15 @@ ctl_txt = (out_dir / "zramctl_status.txt").read_text(encoding="utf-8")
 json_marker = "$ zramctl status /dev/zram0 --json"
 assert json_marker in ctl_txt, "Missing --json section in zramctl_status.txt"
 ctl_json_raw = ctl_txt.split(json_marker, 1)[1].strip()
-json.loads(ctl_json_raw)
+ctl_obj = json.loads(ctl_json_raw)
+for k in ("mem_used_total", "slab_used_bytes", "snapshot_latency_us", "snapshot_cow_faults", "runtime_malloc_calls"):
+    assert stats_obj[k] == ctl_obj[k], f"Snapshot generation mismatch on {k}: zram0_stats={stats_obj[k]} vs zramctl={ctl_obj[k]}"
+
+hello_txt = (out_dir / "hello_cow_snap_output.txt").read_text(encoding="utf-8")
+assert "BEFORE_COLLISION_FRAME_001" in hello_txt, "hello_cow_snap_output.txt missing BEFORE_COLLISION_FRAME_001!"
+
+slog2_txt = (out_dir / "slog2_zram_excerpt.txt").read_text(encoding="utf-8")
+assert "zram" in slog2_txt.lower() and len(slog2_txt.splitlines()) >= 2, "slog2_zram_excerpt.txt missing native slog2 lines!"
 
 # 4. Extract 120-line kernel trace excerpt showing dev-zram MSG_RECEIVEV / MSG_REPLYV / USREVENT
 lines = trace_txt.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -467,9 +490,9 @@ print(
 print(f"[OK] Saved 120-line kernel trace excerpt (dev-zram pid={dev_zram_pid}, total trace lines={len(lines)})")
 PY_VERIFY
 
-echo "=== Cleaning up temporary daemon & trace files on QNX 8.0 guest ==="
+echo "=== Stopping verification daemon & cleaning temp trace files (keeping /tmp/qnx_stage staged for Codelab SSH) ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f dev-zram >/dev/null 2>&1 || true; sleep 1; rm -f /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/qnx-arm-rt-ctrl /dev/shmem/zram_trace.kev /tmp/zram_bench_trace.json"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f dev-zram >/dev/null 2>&1 || true; sleep 1; rm -f /dev/shmem/zram_trace.kev /tmp/zram_bench_trace.json /tmp/zram_bench_report.json"
 
 echo "=== Live QNX 8.0 QEMU v2 verification succeeded! Artifacts saved in ${OUT_DIR} ==="
 ls -lh "${OUT_DIR}"

@@ -1,0 +1,51 @@
+###############################################################################
+# dev_zram_ifs.build - QNX OS 8.0 mkifs Embedded System Image Integration
+#
+# Drop-in mkifs snippet bundling dev-zram (zero-runtime-malloc compressed RAM
+# storage resource manager), zramctl, and power-safe QNX6 /mnt/zram loopback
+# mount for flashless / eMMC-wear-sensitive automotive & robotics ECUs.
+#
+# Build example (after `source ~/qnx800/qnxsdp-env.sh && make qnx`):
+#   mkifs -r build/aarch64le packaging/dev_zram_ifs.build dev_zram.ifs
+#
+# SPDX-License-Identifier: MIT
+###############################################################################
+
+[+script] startup-zram = {
+    slogger2 &
+    waitfor /dev/slog2 5
+
+    # Pin dev-zram worker pool + Priority-8 Zstd compactor to housekeeping Core 0
+    # with a 16 MiB pre-allocated mmap slab backing a 64 MiB logical block device.
+    dev-zram --daemon --runmask 0x1 --size 64M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 /dev/zram0
+    waitfor /dev/zram0 5
+
+    # Optional POSIX power-safe QNX6 filesystem mount at /mnt/zram (0 B flash wear)
+    devb-loopback blk cache=512k loopback rw,blksz=4096,fd=/dev/zram0 &
+    waitfor /dev/lo0 5
+    mkqnx6fs -q /dev/lo0
+    mount -t qnx6 /dev/lo0 /mnt/zram
+}
+
+# Shared libraries (QNX SDP 8.0 target sysroot)
+[type=link] /proc/boot/ldqnx-64.so.2=/proc/boot/libc.so
+libc.so
+libslog2.so.1
+liblz4.so.1
+libzstd.so.1
+libcam.so.2
+io-blk.so
+cam-disk.so
+fs-qnx6.so
+
+# Executables (resolved from `mkifs -r build/<arch>` + $QNX_TARGET/<arch>)
+[data=c]
+dev-zram=dev-zram
+zramctl=zramctl
+hello-cow-snap=hello-cow-snap
+devb-loopback
+mkqnx6fs
+mount
+slogger2
+slog2info
+waitfor

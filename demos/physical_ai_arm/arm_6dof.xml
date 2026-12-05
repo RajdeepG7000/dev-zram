@@ -31,8 +31,8 @@
     <material name="gripper_mat" rgba="0.22 0.25 0.30 1" specular="0.5" shininess="0.6"/>
     <material name="ee_led_mat" rgba="0.08 0.92 0.72 1" emission="0.35" specular="0.6"/>
     <material name="waypoint_mat" rgba="0.10 0.86 0.96 0.38" emission="0.25"/>
-    <material name="obstacle_mat" rgba="0.96 0.26 0.12 0.96" specular="0.5" shininess="0.6" emission="0.15"/>
-    <material name="obstacle_band_mat" rgba="0.98 0.78 0.10 0.98" specular="0.4" shininess="0.5"/>
+    <material name="obstacle_mat" rgba="0.96 0.26 0.12 1.0" specular="0.5" shininess="0.6" emission="0.15"/>
+    <material name="obstacle_band_mat" rgba="0.98 0.78 0.10 1.0" specular="0.4" shininess="0.5"/>
   </asset>
 
   <default>
@@ -92,10 +92,10 @@
     <site name="wp_center_low" type="sphere" pos="0.56 0.00 0.24" size="0.020" material="waypoint_mat"/>
 
     <!-- Movable Hazard Obstacle (mocap body positioned dynamically on collision injection) -->
-    <body name="obstacle_body" mocap="true" pos="0.62 -0.36 0.075">
+    <body name="obstacle_body" mocap="true" pos="0.14 -0.35 0.068">
       <geom name="obstacle_geom" type="sphere" pos="0 0 0" size="0.068"
             material="obstacle_mat" contype="1" conaffinity="1" solref="0.035 1"/>
-      <geom name="obstacle_ring" type="cylinder" pos="0 0 0" size="0.071 0.012"
+      <geom name="obstacle_ring" type="cylinder" pos="0 0 0" size="0.0695 0.0055"
             material="obstacle_band_mat" contype="0" conaffinity="0"/>
     </body>
 

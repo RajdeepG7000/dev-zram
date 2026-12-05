@@ -1,0 +1,14 @@
+$ slog2info | grep -i dev-zram
+Dec 05 12:31:15.992               dev_zram.1228823                 main*   100  dev-zram online: dev=/dev/zram0 size=33554432B slab_arena=16777216B mem_limit=16777216B threads=4(reserve) ocb_pool=64 runmask=0x1 bg_zstd=on rt_cutoff=15
+Dec 05 12:31:15.992               dev_zram.1228823                 main    101  dev-zram procmgr_ability sandbox locked (denied: SPAWN,FORK,PATHSPACE,MOUNTIFS,SETUID,SETGID,CHROOT,REBOOT,MEM_PHYS)
+Dec 05 12:31:21.777               dev_zram.1228823                 main    102  dev-zram: mem_limit/slab ENOSPC enforced on /dev/zram0 (slab_used=65536/16777216 B, mem_limit=65536 B)
+Dec 05 12:31:22.161               dev_zram.1228823                 main    105  dev-zram: CoW snapshot gen=1 pages_ref=1256 latency_us=5 on /dev/zram0.snap
+Dec 05 12:31:22.905               dev_zram.1228823                 main    102  dev-zram: mem_limit/slab ENOSPC enforced on /dev/zram0 (slab_used=65536/16777216 B, mem_limit=65536 B)
+Dec 05 12:31:23.298               dev_zram.1228823                 main    105  dev-zram: CoW snapshot gen=2 pages_ref=1256 latency_us=6 on /dev/zram0.snap
+Dec 05 12:31:23.411               dev_zram.1228823                 main    102  dev-zram: mem_limit/slab ENOSPC enforced on /dev/zram0 (slab_used=65536/16777216 B, mem_limit=65536 B)
+Dec 05 12:31:23.808               dev_zram.1228823                 main    105  dev-zram: CoW snapshot gen=3 pages_ref=1256 latency_us=5 on /dev/zram0.snap
+Dec 05 12:31:23.923               dev_zram.1228823                 main    102  dev-zram: mem_limit/slab ENOSPC enforced on /dev/zram0 (slab_used=65536/16777216 B, mem_limit=65536 B)
+Dec 05 12:31:24.324               dev_zram.1228823                 main    105  dev-zram: CoW snapshot gen=4 pages_ref=1256 latency_us=5 on /dev/zram0.snap
+Dec 05 12:31:24.441               dev_zram.1228823                 main    102  dev-zram: mem_limit/slab ENOSPC enforced on /dev/zram0 (slab_used=65536/16777216 B, mem_limit=65536 B)
+Dec 05 12:31:24.835               dev_zram.1228823                 main    105  dev-zram: CoW snapshot gen=5 pages_ref=1256 latency_us=8 on /dev/zram0.snap
+Dec 05 12:31:25.957               dev_zram.1228823                 main    105  dev-zram: CoW snapshot gen=6 pages_ref=1 latency_us=1 on /dev/zram0.snap

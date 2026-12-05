@@ -1,13 +1,13 @@
 TRACEPRINTER version 1.02
 TRACEPARSER LIBRARY version 1.02
  -- HEADER FILE INFORMATION -- 
-            TRACE_DATE:: Sat Dec  5 06:51:15 2026
+            TRACE_DATE:: Sat Dec  5 12:31:22 2026
        TRACE_VER_MAJOR:: 2
        TRACE_VER_MINOR:: 01
    TRACE_LITTLE_ENDIAN:: TRUE
         TRACE_ENCODING:: 16 byte events
-       TRACE_BOOT_DATE:: Sat Dec  5 06:50:49 2026
-  TRACE_CYCLES_PER_SEC:: 3187821024
+       TRACE_BOOT_DATE:: Sat Dec  5 12:30:58 2026
+  TRACE_CYCLES_PER_SEC:: 3187216285
          TRACE_CPU_NUM:: 2
          TRACE_SYSNAME:: QNX
         TRACE_NODENAME:: noname
@@ -19,102 +19,102 @@ TRACEPARSER LIBRARY version 1.02
        TRACE_FILE_NAME:: /dev/shmem/zram_trace.kev
 TRACE_TRACELOGGER_ARGS:: /system/bin/tracelogger -w -n 0 -F 2 -s 2 -f /dev/shmem/zram_trace.kev
  -- KERNEL EVENTS -- 
-t:0x138732048f CPU:01 PROCESS         :PROCCREATE_NAME   
-                      ppid:913430
-                       pid:913431
+t:0x1280c71be5 CPU:01 PROCESS         :PROCCREATE_NAME   
+                      ppid:1228822
+                       pid:1228823
                       name:tmp/dev-zram
-t:0x13886498ba CPU:01 COMM            :REPLY_MESSAGE      tid:5 pid:913431
-t:0x1388649bc1 CPU:01 THREAD          :THREADY            pid:913431 tid:5 priority:10 policy:2
-t:0x1388649de6 CPU:01 SYSTEM          :SEND_IPI_64        target_cpu = 0, ipicmd = 0x000001 RESCHED
-t:0x138866043f CPU:01 KER_EXIT        :MSG_REPLYV/15      ret_val:0 empty:0x00000000
-t:0x1388666d0c CPU:00 THREAD          :THREADY            pid:1 tid:3 priority:255 policy:8
-t:0x1388666d6a CPU:01 KER_CALL        :MSG_RECEIVEV/14   
-                      chid:0x00000001
-                    rparts:1
-t:0x13886670c4 CPU:00 THREAD          :THREADY            pid:1 tid:1 priority:0 policy:1
-t:0x13886672f7 CPU:01 THREAD          :THRECEIVE          pid:1 tid:12 priority:10 policy:2
-t:0x1388667625 CPU:01 THREAD          :THRUNNING          pid:913431 tid:5 priority:10 policy:2
-t:0x1388667f14 CPU:01 KER_EXIT        :MSG_SENDVNC/12    
-                   ret_val:0x0000000000000000
-                   rmsg[0]:"" (0x00000000 0x00000000 0x00000000)
-t:0x1388668b46 CPU:01 KER_CALL        :THREAD_CREATE/46  
-                       pid:0
-                    func_p:0x00000011d16723c0
-                     arg_p:0x00000011d16d9ad0
-                     flags:0x00000800
-                       pad:0x00000000
-                 stacksize:266240
-               stackaddr_p:0x5d4e000000000000
-                exitfunc_p:0x000000000000003e
-                    policy:0
-            sched_priority:0
-         sched_curpriority:0
-                     empty:-1
-                     empty:0
-                     empty:0x0000000000000000
-                     empty:0x0000000000000000
-                     empty:0x0000000000000000
-                     empty:0x0000000000000000
-                 guardsize:0
-                     empty:0
-                     empty:4096
-                     empty:0
-t:0x138866a020 CPU:01 THREAD          :THREADY            pid:913431 tid:4 priority:10 policy:2
-t:0x138866a14c CPU:01 SYSTEM          :SEND_IPI_64        target_cpu = 0, ipicmd = 0x000001 RESCHED
-t:0x138866a34a CPU:01 THREAD          :THCREATE           pid:913431 tid:4
-t:0x138866a51b CPU:01 KER_EXIT        :THREAD_CREATE/46   thread_id:0x00000004 owner:0x70170005
-t:0x138866e355 CPU:01 USREVENT        :EVENT:103          STR:"zram devctl GET_STATS", d0:0x6d61727a d1:0x76656420 d2:0x206c7463 d3:0x5f544547 d4:0x54415453 d5:0x00000053
-t:0x138866f3aa CPU:00 THREAD          :THRUNNING          pid:1 tid:3 priority:255 policy:8
-t:0x138866f6f2 CPU:01 KER_CALL        :MSG_REPLYV/15     
-                     rcvid:0x00000001
-                    sparts:1
-                    status:0x0000000000000000
-                   smsg[0]:"" (0x00000000 0x00000000 0x000000d0)
-t:0x138866f92d CPU:00 SYSTEM          :IPI_64             ipicmd = 0x000001,  RESCHED
-t:0x138866fb04 CPU:00 THREAD          :THINTR             pid:1 tid:3 priority:255 policy:8
-t:0x138866fde3 CPU:01 COMM            :REPLY_MESSAGE      tid:1 pid:8118297
-t:0x138866ff15 CPU:00 THREAD          :THRUNNING          pid:913431 tid:4 priority:10 policy:2
-t:0x138866fffe CPU:01 THREAD          :THREADY            pid:8118297 tid:1 priority:10 policy:2
-t:0x13886701f4 CPU:01 KER_EXIT        :MSG_REPLYV/15      ret_val:0 empty:0x00000000
-t:0x1388670a29 CPU:01 KER_CALL        :MSG_RECEIVEV/14   
-                      chid:0x00000001
-                    rparts:1
-t:0x1388670dbe CPU:01 THREAD          :THRECEIVE          pid:913431 tid:5 priority:10 policy:2
-t:0x1388670f31 CPU:01 THREAD          :THRUNNING          pid:8118297 tid:1 priority:10 policy:2
-t:0x13886719d3 CPU:01 KER_EXIT        :MSG_SENDV/11      
-                    status:0
-                   rmsg[0]:"" (0x00000000 0x00000000 0x000000d0)
-t:0x13886728fc CPU:01 KER_CALL        :MSG_SENDV/11      
+t:0x1280f91518 CPU:00 KER_CALL        :MSG_SENDV/11      
                       coid:0x00000003
-                    sparts:1
-                    rparts:1
-                    msg[0]:"" (0x00000101 0x00001000 0x00000005)
-t:0x1388672cea CPU:01 COMM            :SND_MESSAGE        rcvid:0x00000001 pid:913431
-t:0x1388673094 CPU:01 THREAD          :THREPLY            pid:8118297 tid:1 priority:10 policy:2
-t:0x13886731a1 CPU:01 THREAD          :THRUNNING          pid:913431 tid:5 priority:10 policy:2
-t:0x138867370c CPU:01 COMM            :REC_MESSAGE        rcvid:0x00000001 pid:913431
-t:0x13886738bd CPU:01 KER_EXIT        :MSG_RECEIVEV/14   
-                     rcvid:0x00000001
-                   rmsg[0]:"" (0x00000101 0x00001000 0x00000005)
+                    sparts:2
+                    rparts:0
+                    msg[0]:"" (0x00000102 0x00001000 0x00000005)
+t:0x1280f9173b CPU:00 COMM            :SND_MESSAGE        rcvid:0x00010001 pid:1228823
+t:0x1280f919cd CPU:00 THREAD          :THREPLY            pid:8405017 tid:2 priority:10 policy:2
+t:0x1280f91a6f CPU:00 THREAD          :THRUNNING          pid:1228823 tid:6 priority:10 policy:2
+t:0x1280f92275 CPU:00 COMM            :REC_MESSAGE        rcvid:0x00010001 pid:1228823
+t:0x1280f92354 CPU:00 KER_EXIT        :MSG_RECEIVEV/14   
+                     rcvid:0x00010001
+                   rmsg[0]:"" (0x00000102 0x00001000 0x00000005)
                   info->nd:0
                info->srcnd:0
-                 info->pid:8118297
-                 info->tid:1
+                 info->pid:8405017
+                 info->tid:2
                 info->chid:1
                info->scoid:65537
                 info->coid:3
-              info->msglen:24
-           info->srcmsglen:24
-           info->dstmsglen:4096
+              info->msglen:4120
+           info->srcmsglen:4120
+           info->dstmsglen:0
             info->priority:10
                info->flags:4096
             info->reserved:0
-t:0x1388678179 CPU:00 KER_CALL        :THREAD_DETACH/49   tid:4 empty:0x00000000
-t:0x13886784fa CPU:00 KER_EXIT        :THREAD_DETACH/49   ret_val:0x00000000 empty:0x00000000
-t:0x1388678c2a CPU:01 KER_CALL        :MSG_REPLYV/15     
-                     rcvid:0x00000001
+t:0x1280f9505d CPU:00 KER_CALL        :MSG_REPLYV/15     
+                     rcvid:0x00010001
+                    sparts:0
+                    status:0x0000000000001000
+                   smsg[0]:"" (0x00000000 0x00000000 0x00000000)
+t:0x1280f9518f CPU:00 COMM            :REPLY_MESSAGE      tid:2 pid:8405017
+t:0x1280f9524b CPU:00 THREAD          :THREADY            pid:8405017 tid:2 priority:10 policy:2
+t:0x1280f952f7 CPU:00 SYSTEM          :SEND_IPI_64        target_cpu = 1, ipicmd = 0x000001 RESCHED
+t:0x1280fa3afa CPU:01 THREAD          :THREADY            pid:1 tid:4 priority:255 policy:8
+t:0x1280fa3c8b CPU:01 THREAD          :THREADY            pid:1 tid:2 priority:0 policy:1
+t:0x1280fa58e7 CPU:00 KER_EXIT        :MSG_REPLYV/15      ret_val:0 empty:0x00000000
+t:0x1280fa7a6d CPU:01 THREAD          :THRUNNING          pid:1 tid:4 priority:255 policy:8
+t:0x1280fa7d71 CPU:01 SYSTEM          :IPI_64             ipicmd = 0x000001,  RESCHED
+t:0x1280fa7e6a CPU:01 THREAD          :THINTR             pid:1 tid:4 priority:255 policy:8
+t:0x1280fa7ff5 CPU:01 THREAD          :THRUNNING          pid:8405017 tid:2 priority:10 policy:2
+t:0x1280fa8464 CPU:01 KER_EXIT        :MSG_SENDV/11      
+                    status:4096
+                   rmsg[0]:"" (0x00000000 0x00000000 0x00000000)
+t:0x1280faa05d CPU:00 KER_CALL        :MSG_RECEIVEV/14   
+                      chid:0x00000001
+                    rparts:1
+t:0x1280faa2b1 CPU:00 THREAD          :THRECEIVE          pid:1228823 tid:6 priority:10 policy:2
+t:0x1280faa4ed CPU:00 THREAD          :THRUNNING          pid:1228823 tid:5 priority:10 policy:2
+t:0x1280fabd69 CPU:00 USREVENT        :EVENT:101          STR:"zram read off=0xe8000 len=4096 prio=10", d0:0x6d61727a d1:0x61657220 d2:0x666f2064 d3:0x78303d66 d4:0x30303865 d5:0x656c2030 d6:0x30343d6e d7:0x70203639 d8:0x3d6f6972 d9:0x00003031
+t:0x1280fad58b CPU:00 KER_CALL        :MSG_REPLYV/15     
+                     rcvid:0x00020001
                     sparts:1
                     status:0x0000000000001000
-                   smsg[0]:"" (0xb442329c 0x96d2ffdc 0xe354ff77)
-t:0x138867991a CPU:01 COMM            :REPLY_MESSAGE      tid:1 pid:8118297
-t:0x1388679ce8 CPU:01 THREAD          :THREADY            pid:8118297 tid:1 priority:10 policy:2
+                   smsg[0]:"" (0xe5894855 0x56415741 0x00030438)
+t:0x1280fadc46 CPU:00 COMM            :REPLY_MESSAGE      tid:3 pid:8405017
+t:0x1280fade53 CPU:00 THREAD          :THREADY            pid:8405017 tid:3 priority:10 policy:2
+t:0x1280fadfd3 CPU:00 KER_EXIT        :MSG_REPLYV/15      ret_val:0 empty:0x00000000
+t:0x1280fae4f7 CPU:00 KER_CALL        :MSG_RECEIVEV/14   
+                      chid:0x00000001
+                    rparts:1
+t:0x1280fae6be CPU:00 THREAD          :THRECEIVE          pid:1228823 tid:5 priority:10 policy:2
+t:0x1280fae85d CPU:00 THREAD          :THRUNNING          pid:1228823 tid:7 priority:10 policy:2
+t:0x1280fb1b9e CPU:00 KER_CALL        :MSG_REPLYV/15     
+                     rcvid:0x00040001
+                    sparts:0
+                    status:0x0000000000001000
+                   smsg[0]:"" (0x00000000 0x00000000 0x00000000)
+t:0x1280fb1d6f CPU:00 COMM            :REPLY_MESSAGE      tid:5 pid:8405017
+t:0x1280fb1e80 CPU:00 THREAD          :THREADY            pid:8405017 tid:5 priority:10 policy:2
+t:0x1280fb1f5f CPU:00 KER_EXIT        :MSG_REPLYV/15      ret_val:0 empty:0x00000000
+t:0x1280fb22d0 CPU:00 KER_CALL        :MSG_RECEIVEV/14   
+                      chid:0x00000001
+                    rparts:1
+t:0x1280fb24a7 CPU:00 THREAD          :THRECEIVE          pid:1228823 tid:7 priority:10 policy:2
+t:0x1280fb25af CPU:00 THREAD          :THRUNNING          pid:1228823 tid:4 priority:10 policy:2
+t:0x1280fb2e70 CPU:00 COMM            :REC_MESSAGE        rcvid:0x00030001 pid:1228823
+t:0x1280fb2f52 CPU:00 KER_EXIT        :MSG_RECEIVEV/14   
+                     rcvid:0x00030001
+                   rmsg[0]:"" (0x00000102 0x00001000 0x00000005)
+                  info->nd:0
+               info->srcnd:0
+                 info->pid:8405017
+                 info->tid:4
+                info->chid:1
+               info->scoid:65537
+                info->coid:3
+              info->msglen:4120
+           info->srcmsglen:4120
+           info->dstmsglen:0
+            info->priority:10
+               info->flags:4096
+            info->reserved:0
+t:0x1280fb5ccb CPU:00 KER_CALL        :MSG_REPLYV/15     
+                     rcvid:0x00030001
+                    sparts:0

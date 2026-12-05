@@ -734,6 +734,41 @@ static void test_store_50k_slab_churn_and_fragmentation(void)
     }
     assert(hit_pool_enospc);
 
+    /* Verify set_mem_limit bounds against fixed mmap slab_arena_bytes */
+    assert(zram_store_set_mem_limit(st, limit_bytes + ZRAM_PAGE_SIZE) == EINVAL);
+    assert(zram_store_set_mem_limit(st, limit_bytes) == 0);
+
+    /* Verify Zstd compaction never breaks CoW sharing on ZRAM_SLOT_BLOB_SHARED pages */
+    assert(zram_store_reset(st) == 0);
+    for (uint32_t p = 0U; p < 16U; ++p) {
+        for (size_t i = 0U; i < ZRAM_PAGE_SIZE; ++i) {
+            wbuf[i] = (uint8_t)("QNX8_COW_ZSTD_SHARED_TELEMETRY__"[(i + p) & 31U]);
+        }
+        assert(zram_store_write(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                wbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+    }
+    assert(zram_store_snapshot(st, NULL) == 0);
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    uint64_t slab_at_snap = churn_st.slab_used_bytes;
+    uint32_t cow_compacted = 99U;
+    assert(zram_store_compact_zstd(st, 16U, 0ULL, &cow_compacted) == 0);
+    assert(cow_compacted == 0U);
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_used_bytes == slab_at_snap);
+
+    /* Verify cap_slots == 1 (2560 B, cls=8) charges full 4096 B backing page to 100% arena */
+    assert(zram_store_reset(st) == 0);
+    for (uint32_t p = 0U; p < arena_pages; ++p) {
+        gen_entropy_class_page(8U, &rng, wbuf);
+        assert(zram_store_write(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                wbuf, ZRAM_PAGE_SIZE, NULL) == 0);
+    }
+    assert(zram_store_get_stats(st, &churn_st) == 0);
+    assert(churn_st.slab_used_bytes == churn_st.slab_arena_bytes);
+    gen_entropy_class_page(8U, &rng, wbuf);
+    assert(zram_store_write(st, (uint64_t)arena_pages * ZRAM_PAGE_SIZE,
+                            wbuf, ZRAM_PAGE_SIZE, NULL) == ENOSPC);
+
     /* Clear any snapshot via reset, populate mixed small classes, then discard all */
     assert(zram_store_reset(st) == 0);
     for (uint32_t p = 0U; p < logical_pages; ++p) {

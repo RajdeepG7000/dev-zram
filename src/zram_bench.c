@@ -40,7 +40,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/neutrino.h>
 #include <sys/stat.h>
+#include <sys/syspage.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -150,6 +152,11 @@ static inline uint64_t splitmix64(uint64_t *state)
 
 static uint64_t monotonic_ns(void)
 {
+    uint64_t cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+    if (cps > 0ULL) {
+        uint64_t cyc = ClockCycles();
+        return (uint64_t)(((__uint128_t)cyc * 1000000000ULL) / (__uint128_t)cps);
+    }
     struct timespec ts;
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
@@ -1434,11 +1441,11 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
     for (int wait_step = 0; wait_step < 14; ++wait_step) {
         sleep_ms(30U);
         (void)devctl(fd, DCMD_ZRAM_GET_STATS, &zst, sizeof(zst), NULL);
-        if (zst.pages_zstd >= 200ULL) {
+        if (zst.pages_zstd >= 800ULL) {
             break;
         }
     }
-    if (zst.pages_zstd == 0ULL) {
+    if (zst.pages_zstd < 800ULL) {
         uint32_t manual_comp = 0U;
         (void)devctl(fd, DCMD_ZRAM_COMPACT, &manual_comp, sizeof(manual_comp), NULL);
     }

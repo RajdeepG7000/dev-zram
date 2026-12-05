@@ -3,7 +3,7 @@
  * & Zero-Flash dev-zram Flight Recorder.
  *
  * Clean 3-Thread Real-Time Separation:
- *   Thread 1 — Network Plant Bridge (Priority 15, main thread):
+ *   Thread 1 — Network Plant Bridge (Priority 10, main thread):
  *     Exchanges compact sensor/torque frames with the WSL2 MuJoCo simulator at
  *     ~100 Hz over TCP (:5555, TCP_NODELAY) via lock-free atomic seqlock
  *     mailboxes. Never blocks Thread 2.
@@ -12,12 +12,14 @@
  *     clock_nanosleep TIMER_ABSTIME 2.000 ms). Performs ZERO socket, file,
  *     zram, or stdio I/O. Computes PD + gravity-compensation torque, detects
  *     collisions and publishes safe active-damping halt torque strictly inside
- *     QNX (pure QNX-side collision_halt_latency_us), and pushes 4 KiB CRC32
- *     frames into a pre-allocated lock-free SPSC ring buffer.
- *   Thread 3 — Background Recorder & Snapshot Thread (Priority 12):
- *     Drains the lock-free SPSC ring buffer directly into /dev/zram0 (0 B
- *     flash writes), triggers <100 us zero-copy CoW DCMD_ZRAM_SNAPSHOT on
- *     collision, and serves CRC32-verified /dev/zram0.snap trajectory replays.
+ *     QNX (pure QNX-side collision_halt_latency_us), and pushes compact
+ *     256-byte binary frame headers into a pre-allocated lock-free SPSC ring.
+ *   Thread 3 — Background Recorder & Snapshot Thread (Priority 16):
+ *     Drains the lock-free SPSC ring buffer, formats structured slog2 payload +
+ *     4 KiB CRC32 off the RT critical path, writes directly into /dev/zram0
+ *     (exercising --rt-prio-cutoff 15 fast-path with 0 B flash writes), triggers
+ *     <100 us zero-copy CoW DCMD_ZRAM_SNAPSHOT on collision, and serves
+ *     CRC32-verified /dev/zram0.snap trajectory replays.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -63,7 +65,7 @@
 #define ARM_CLOCK_TICK_NS           250000UL    /* 250 us QNX kernel tick */
 #define ARM_DEFAULT_PORT            5555U
 #define ARM_DEFAULT_RT_PRIO         25
-#define ARM_DEFAULT_REC_PRIO        12
+#define ARM_DEFAULT_REC_PRIO        16
 #define ARM_DEFAULT_BRIDGE_PRIO     10
 #define ARM_DEFAULT_COLLISION_NM    18.0
 #define ARM_DEFAULT_SNAP_PATH       "/dev/zram0.snap"
@@ -733,58 +735,72 @@ static void compute_control_torque(const double q[ARM_NUM_JOINTS],
     }
 }
 
-/* Populate 4 KiB page-aligned flight-recorder frame + IEEE CRC32 (in-RAM only) */
-static void encode_episode_page(episode_page_t *page,
-                                uint64_t episode_id,
-                                uint32_t seq,
-                                double rt_t_s,
-                                const double q[ARM_NUM_JOINTS],
-                                const double dq[ARM_NUM_JOINTS],
-                                const double q_ref[ARM_NUM_JOINTS],
-                                const double tau[ARM_NUM_JOINTS],
-                                double ext_torque_norm,
-                                uint32_t frame_flags,
-                                double jitter_us,
-                                uint32_t rt_prio,
-                                uint64_t now_ns)
+/*
+ * Fast zero-snprintf 256-byte binary header writer called by Priority-25
+ * Thread 2 (RT Control). All heavy slog2 ASCII formatting and 4 KiB CRC32
+ * computation are offloaded to Priority-16 Thread 3 (Recorder).
+ */
+static void populate_episode_hdr(episode_frame_hdr_t *hdr,
+                                 uint64_t episode_id,
+                                 uint32_t seq,
+                                 double rt_t_s,
+                                 const double q[ARM_NUM_JOINTS],
+                                 const double dq[ARM_NUM_JOINTS],
+                                 const double q_ref[ARM_NUM_JOINTS],
+                                 const double tau[ARM_NUM_JOINTS],
+                                 double ext_torque_norm,
+                                 uint32_t frame_flags,
+                                 double jitter_us,
+                                 uint64_t now_ns)
 {
-    memset(page, 0, sizeof(*page));
-    page->hdr.magic = EPISODE_FRAME_MAGIC;
-    page->hdr.episode_id = episode_id;
-    page->hdr.seq = seq;
-    page->hdr.flags = frame_flags;
-    page->hdr.crc32 = 0U;
-    page->hdr.t_s = rt_t_s;
-    memcpy(page->hdr.q, q, sizeof(page->hdr.q));
-    memcpy(page->hdr.dq, dq, sizeof(page->hdr.dq));
-    memcpy(page->hdr.q_ref, q_ref, sizeof(page->hdr.q_ref));
-    memcpy(page->hdr.tau, tau, sizeof(page->hdr.tau));
-    page->hdr.ext_torque_norm = ext_torque_norm;
-    page->hdr.jitter_us = jitter_us;
-    page->hdr.qnx_mono_ns = now_ns;
+    hdr->magic = EPISODE_FRAME_MAGIC;
+    hdr->episode_id = episode_id;
+    hdr->seq = seq;
+    hdr->flags = frame_flags;
+    hdr->crc32 = 0U;
+    hdr->slog_len = 0U;
+    hdr->t_s = rt_t_s;
+    memcpy(hdr->q, q, sizeof(hdr->q));
+    memcpy(hdr->dq, dq, sizeof(hdr->dq));
+    memcpy(hdr->q_ref, q_ref, sizeof(hdr->q_ref));
+    memcpy(hdr->tau, tau, sizeof(hdr->tau));
+    hdr->ext_torque_norm = ext_torque_norm;
+    hdr->jitter_us = jitter_us;
+    hdr->qnx_mono_ns = now_ns;
+}
 
-    const char *mode_str = (frame_flags & ARM_STATUS_HALTED) ? "SAFETY_HALT_DAMP" : "TRACK_FIGURE8_PD";
-    const char *snap_str = (frame_flags & ARM_STATUS_SNAPSHOT_TRIG) ? "COW_SNAP_ARMED" : "LIVE_RING";
+/*
+ * Format the 3,840 B structured QNX slog2 diagnostic payload and compute the
+ * full 4 KiB IEEE CRC32 inside Priority-16 Thread 3 (off the RT critical path).
+ */
+static void finalize_episode_page(episode_page_t *page, uint32_t rt_prio)
+{
+    const episode_frame_hdr_t *h = &page->hdr;
+    memset(page->slog_payload, 0, sizeof(page->slog_payload));
+    page->hdr.crc32 = 0U;
+
+    const char *mode_str = (h->flags & ARM_STATUS_HALTED) ? "SAFETY_HALT_DAMP" : "TRACK_FIGURE8_PD";
+    const char *snap_str = (h->flags & ARM_STATUS_SNAPSHOT_TRIG) ? "COW_SNAP_ARMED" : "LIVE_RING";
 
     char *dst = page->slog_payload;
     size_t cap = sizeof(page->slog_payload);
     size_t off = 0U;
-    uint32_t ep_short = (uint32_t)(episode_id & 0xFFFFFFFFULL);
+    uint32_t ep_short = (uint32_t)(h->episode_id & 0xFFFFFFFFULL);
 
     int n = snprintf(dst + off, cap - off,
         "[QNX8][SLOG2][ARM6DOF][PRIO=%u][EP=%08" PRIx32 "] seq=%06u t=%07.3f mode=%s snap=%s ext_nm=%06.2f jit_us=%06.1f\n",
-        rt_prio, ep_short, seq, rt_t_s,
-        mode_str, snap_str, ext_torque_norm, jitter_us);
+        rt_prio, ep_short, h->seq, h->t_s,
+        mode_str, snap_str, h->ext_torque_norm, h->jitter_us);
     if (n > 0 && (size_t)n < cap - off) {
         off += (size_t)n;
     }
 
     for (size_t j = 0; j < ARM_NUM_JOINTS && off + 110U < cap; ++j) {
-        double err = q_ref[j] - q[j];
+        double err = h->q_ref[j] - h->q[j];
         n = snprintf(dst + off, cap - off,
             "[QNX8][SLOG2][J%u] pos=%+07.4f ref=%+07.4f err=%+07.4f vel=%+07.4f tau=%+07.3f temp_c=41.%u bus=48.0V drv=OK\n",
-            (unsigned)(j + 1U), q[j], q_ref[j], err, dq[j], tau[j],
-            (unsigned)((seq + j) % 10U));
+            (unsigned)(j + 1U), h->q[j], h->q_ref[j], err, h->dq[j], h->tau[j],
+            (unsigned)((h->seq + j) % 10U));
         if (n > 0 && (size_t)n < cap - off) {
             off += (size_t)n;
         }
@@ -798,7 +814,7 @@ static void encode_episode_page(episode_page_t *page,
         unsigned j = blk % ARM_NUM_JOINTS;
         n = snprintf(dst + off, cap - off,
             "[QNX8][SLOG2][%s][J%u] seq=%06u state=%s drv=NOMINAL vbus=48.0V temp=41.2C sync=LOCKED flash_wr=0B\n",
-            subsys_names[j], (unsigned)(j + 1U), seq, mode_str);
+            subsys_names[j], (unsigned)(j + 1U), h->seq, mode_str);
         if (n > 0 && (size_t)n < cap - off) {
             off += (size_t)n;
         }
@@ -807,7 +823,7 @@ static void encode_episode_page(episode_page_t *page,
     while (off + 80U < cap) {
         n = snprintf(dst + off, cap - off,
             "[QNX8][SLOG2][AUDIT] ep=%08" PRIx32 " seq=%06u slot=%04u prio=%u mode=%s ok=1\n",
-            ep_short, seq, seq % EPISODE_RING_SLOTS, rt_prio, mode_str);
+            ep_short, h->seq, h->seq % EPISODE_RING_SLOTS, rt_prio, mode_str);
         if (n <= 0 || (size_t)n >= cap - off) {
             break;
         }
@@ -880,7 +896,6 @@ static void *rt_control_thread(void *arg)
         atomic_store_explicit(&ctx->rt_running, 1U, memory_order_release);
 
         uint64_t ep_id = atomic_load_explicit(&ctx->episode_id, memory_order_acquire);
-        uint32_t rt_prio = atomic_load_explicit(&ctx->active_rt_prio, memory_order_relaxed);
         double q_halt[ARM_NUM_JOINTS] = { 0.0 };
         bool halted = false;
         bool collision_detected = false;
@@ -890,36 +905,42 @@ static void *rt_control_thread(void *arg)
         uint32_t deadline_misses = 0U;
         size_t jitter_count = 0U;
 
+        /* 5-tick phase warmup aligning cleanly with the 250 us QNX kernel timer edge */
         uint64_t next_tick_ns = monotonic_ns();
+        for (uint32_t w = 0U; w < 5U && atomic_load_explicit(&ctx->rt_want_run, memory_order_acquire) && !g_stop; ++w) {
+            next_tick_ns += ARM_PERIOD_NS;
+            struct timespec ts_w;
+            ts_w.tv_sec = (time_t)(next_tick_ns / 1000000000ULL);
+            ts_w.tv_nsec = (long)(next_tick_ns % 1000000000ULL);
+            while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts_w, NULL) == EINTR) {
+                if (!atomic_load_explicit(&ctx->rt_want_run, memory_order_acquire) || g_stop) {
+                    break;
+                }
+            }
+        }
+
+        next_tick_ns = monotonic_ns();
+        uint64_t c_prev_wake = hires_ns();
         uint32_t rt_seq = 0U;
 
         while (atomic_load_explicit(&ctx->rt_want_run, memory_order_acquire) && !g_stop) {
-            uint64_t t_wake;
-            double wakeup_jitter_us = 0.0;
-
-            if (rt_seq == 0U) {
-                t_wake = monotonic_ns();
-                next_tick_ns = t_wake;
-                wakeup_jitter_us = 0.0;
-            } else {
-                next_tick_ns += ARM_PERIOD_NS;
-                struct timespec ts_next;
-                ts_next.tv_sec = (time_t)(next_tick_ns / 1000000000ULL);
-                ts_next.tv_nsec = (long)(next_tick_ns % 1000000000ULL);
-                while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts_next, NULL) == EINTR) {
-                    if (!atomic_load_explicit(&ctx->rt_want_run, memory_order_acquire) || g_stop) {
-                        break;
-                    }
+            next_tick_ns += ARM_PERIOD_NS;
+            struct timespec ts_next;
+            ts_next.tv_sec = (time_t)(next_tick_ns / 1000000000ULL);
+            ts_next.tv_nsec = (long)(next_tick_ns % 1000000000ULL);
+            while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts_next, NULL) == EINTR) {
+                if (!atomic_load_explicit(&ctx->rt_want_run, memory_order_acquire) || g_stop) {
+                    break;
                 }
-                t_wake = monotonic_ns();
-                int64_t lateness_ns = (int64_t)t_wake - (int64_t)next_tick_ns;
-                wakeup_jitter_us = (lateness_ns >= 0)
-                                       ? ((double)lateness_ns / 1000.0)
-                                       : ((double)(-lateness_ns) / 1000.0);
             }
 
-            /* Capture hardware cycle-counter start for tick-free RT execution timing */
-            uint64_t c_rt_start = hires_ns();
+            /* Unified hardware ClockCycles() per-cycle period jitter (matching isolation_bench_thread) */
+            uint64_t c_wake = hires_ns();
+            uint64_t t_wake_mono = monotonic_ns();
+            uint64_t actual_period_ns = (c_wake >= c_prev_wake) ? (c_wake - c_prev_wake) : ARM_PERIOD_NS;
+            int64_t period_err_ns = (int64_t)actual_period_ns - (int64_t)ARM_PERIOD_NS;
+            double wakeup_jitter_us = fabs((double)period_err_ns) / 1000.0;
+            c_prev_wake = c_wake;
 
             /* Lock-free read of latest plant sensor state from Thread 1 */
             arm_state_pkt_t ps;
@@ -940,7 +961,8 @@ static void *rt_control_thread(void *arg)
                 uint64_t t_col_detect = hires_ns();
                 halted = true;
                 collision_detected = true;
-                collision_time_s = rt_t_s;
+                /* Align collision_time_s with the plant's simulation timestamp */
+                collision_time_s = (ps.t_s > 0.0) ? ps.t_s : rt_t_s;
                 memcpy(q_halt, ps.q, sizeof(q_halt));
                 compute_control_torque(ps.q, ps.dq, q_ref, dq_ref, q_halt, true, tau);
                 status_flags |= ARM_STATUS_HALTED | ARM_STATUS_COLLISION_EVENT | ARM_STATUS_SNAPSHOT_TRIG;
@@ -971,16 +993,15 @@ static void *rt_control_thread(void *arg)
 
             atomic_store_explicit(&ctx->rt_ticks_published, rt_seq + 1U, memory_order_release);
 
-            /* Push 4 KiB CRC32 episode page into lock-free SPSC ring (100% user-space, ZERO I/O!) */
+            /* Push compact 256-byte binary header into lock-free SPSC ring (ZERO snprintf / ZERO I/O!) */
             bool pushed = false;
             uint32_t head = atomic_load_explicit(&ctx->ring.head, memory_order_relaxed);
             uint32_t tail = atomic_load_explicit(&ctx->ring.tail, memory_order_acquire);
             if ((head - tail) < SPSC_RING_CAP) {
                 spsc_slot_t *slot = &ctx->ring.slots[head & SPSC_RING_MASK];
-                uint64_t now_ns = hires_ns();
-                encode_episode_page(&slot->page, ep_id, rt_seq, rt_t_s,
-                                    ps.q, ps.dq, q_ref, tau, ps.ext_torque_norm,
-                                    status_flags, wakeup_jitter_us, rt_prio, now_ns);
+                populate_episode_hdr(&slot->page.hdr, ep_id, rt_seq, rt_t_s,
+                                     ps.q, ps.dq, q_ref, tau, ps.ext_torque_norm,
+                                     status_flags, wakeup_jitter_us, c_wake);
                 slot->seq = rt_seq;
                 slot->zram_slot = rt_seq % EPISODE_RING_SLOTS;
                 slot->trigger_snapshot = trigger_snap_now ? 1U : 0U;
@@ -992,15 +1013,15 @@ static void *rt_control_thread(void *arg)
 
             /* Record pure user-space RT compute completion via hardware ClockCycles() */
             uint64_t c_rt_done = hires_ns();
-            uint64_t rt_exec_ns = (c_rt_done >= c_rt_start) ? (c_rt_done - c_rt_start) : 0ULL;
+            uint64_t rt_exec_ns = (c_rt_done >= c_wake) ? (c_rt_done - c_wake) : 0ULL;
             total_frames++;
             /* Check QNX Priority-25 RT execution budget (2000 us @ 500 Hz);
-             * resync periodic phase if host QEMU hypervisor stalled a vCPU tick. */
+             * resync CLOCK_MONOTONIC phase if host QEMU hypervisor stalled a vCPU tick. */
             if (rt_exec_ns > ARM_PERIOD_NS) {
                 deadline_misses++;
             }
-            if (t_wake > next_tick_ns + ARM_PERIOD_NS) {
-                next_tick_ns = t_wake;
+            if (t_wake_mono > next_tick_ns + ARM_PERIOD_NS) {
+                next_tick_ns = t_wake_mono;
             }
             if (jitter_count < ctx->jitter_cap) {
                 ctx->jitter_samples[jitter_count++] = wakeup_jitter_us;
@@ -1032,7 +1053,7 @@ static void *rt_control_thread(void *arg)
 
 /*
  * ============================================================================
- * THREAD 3 — Priority-12 Recorder, Snapshot & Replay Thread (owns dev-zram I/O)
+ * THREAD 3 — Priority-16 Recorder, Snapshot & Replay Thread (owns dev-zram I/O)
  * ============================================================================
  */
 static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
@@ -1051,7 +1072,7 @@ static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
      * Temporarily elevate Thread 3 to Priority 23 (above QNX io-sock/virtio-net
      * at Priority 21, strictly below Thread 2's Priority-25 RT control loop)
      * across DCMD_ZRAM_SNAPSHOT so dev-zram's inherited server thread is never
-     * preempted by network traffic mid-snapshot; restore Priority 12 immediately.
+     * preempted by network traffic mid-snapshot; restore Priority 16 immediately.
      */
     int orig_pol = 0;
     struct sched_param orig_sp;
@@ -1085,7 +1106,7 @@ static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
                                         : EPISODE_REPLAY_MAX;
         atomic_store_explicit(&ctx->snapshot_done, 1U, memory_order_release);
         fprintf(stderr,
-                "[qnx-arm-rt-ctrl] [P12-REC] DCMD_ZRAM_SNAPSHOT gen=%" PRIu64
+                "[qnx-arm-rt-ctrl] [P16-REC] DCMD_ZRAM_SNAPSHOT gen=%" PRIu64
                 " pages_ref=%" PRIu64 " devctl=%.2f us server_cow=%" PRIu64
                 " us frozen_frames=%u (last_seq=%u)\n",
                 snap_info.snapshot_generation,
@@ -1096,7 +1117,7 @@ static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
                 ctx->rec_snap_last_seq);
     } else {
         fprintf(stderr,
-                "[qnx-arm-rt-ctrl] [P12-REC] WARN: DCMD_ZRAM_SNAPSHOT failed: %s\n",
+                "[qnx-arm-rt-ctrl] [P16-REC] WARN: DCMD_ZRAM_SNAPSHOT failed: %s\n",
                 strerror(rc));
     }
 }
@@ -1105,15 +1126,19 @@ static void recorder_drain_ring(arm_ctrl_ctx_t *ctx)
 {
     uint32_t tail = atomic_load_explicit(&ctx->ring.tail, memory_order_relaxed);
     uint32_t head = atomic_load_explicit(&ctx->ring.head, memory_order_acquire);
+    uint32_t rt_prio = atomic_load_explicit(&ctx->active_rt_prio, memory_order_relaxed);
 
     while (tail != head) {
         spsc_slot_t *slot = &ctx->ring.slots[tail & SPSC_RING_MASK];
+        /* Format slog2 payload and compute 4 KiB IEEE CRC32 off the RT critical path */
+        finalize_episode_page(&slot->page, rt_prio);
+
         if (ctx->write_fd >= 0) {
             off_t off = (off_t)slot->zram_slot * (off_t)ZRAM_PAGE_SIZE;
             if (pwrite_full(ctx->write_fd, &slot->page, ZRAM_PAGE_SIZE, off) == 0) {
                 ctx->rec_frames_recorded++;
             } else if (ctx->cfg.verbose) {
-                fprintf(stderr, "[qnx-arm-rt-ctrl] [P12-REC] WARN: pwrite slot %u failed: %s\n",
+                fprintf(stderr, "[qnx-arm-rt-ctrl] [P16-REC] WARN: pwrite slot %u failed: %s\n",
                         slot->zram_slot, strerror(errno));
             }
         }
@@ -1164,7 +1189,7 @@ static void recorder_build_replay(arm_ctrl_ctx_t *ctx, bool include_frames)
         int snap_fd = open(ctx->cfg.snap_path, O_RDONLY);
         if (snap_fd < 0) {
             fprintf(stderr,
-                    "[qnx-arm-rt-ctrl] [P12-REC] ERROR: cannot open %s: %s\n",
+                    "[qnx-arm-rt-ctrl] [P16-REC] ERROR: cannot open %s: %s\n",
                     ctx->cfg.snap_path, strerror(errno));
         } else {
             uint32_t first_seq = (ctx->rec_snap_last_seq + 1U >= expected_count)
@@ -1399,7 +1424,7 @@ static void *recorder_thread(void *arg)
 
 /*
  * ============================================================================
- * THREAD 1 — Priority-15 Network Plant Bridge Helpers (main thread)
+ * THREAD 1 — Priority-10 Network Plant Bridge Helpers (main thread)
  * ============================================================================
  */
 static void bridge_stop_rt_loop(arm_ctrl_ctx_t *ctx)
@@ -1464,8 +1489,8 @@ static void bridge_start_episode(arm_ctrl_ctx_t *ctx, const arm_state_pkt_t *ini
     atomic_store_explicit(&ctx->rt_want_run, 1U, memory_order_release);
     (void)sem_post(&ctx->rt_start_sem);
 
-    /* Wait briefly (up to 15 ms) for RT tick 0 to publish initial tau[6] */
-    for (int wait_ms = 0; wait_ms < 15; ++wait_ms) {
+    /* Wait briefly (up to 40 ms) for 5-tick warmup + RT tick 0 to publish initial tau[6] */
+    for (int wait_ms = 0; wait_ms < 40; ++wait_ms) {
         if (atomic_load_explicit(&ctx->rt_ticks_published, memory_order_acquire) >= 1U) {
             break;
         }

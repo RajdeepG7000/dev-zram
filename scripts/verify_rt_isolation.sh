@@ -68,7 +68,7 @@ cleanup() {
   set +e
   rm -rf "${HOST_TMP_DIR}"
   ssh -n -o ConnectTimeout=3 "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-    "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; touch /tmp/rt_stress_stop 2>/dev/null || true; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f zram-bench >/dev/null 2>&1 || true; slay -f zramctl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; rm -rf /tmp/rt_stress_payloads /tmp/rt_stress_stop" >/dev/null 2>&1 || true
+    "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; touch /tmp/rt_stress_stop 2>/dev/null || true; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f zram-bench >/dev/null 2>&1 || true; slay -f zramctl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; sleep 1; rm -f /tmp/dev-zram /tmp/qnx-arm-rt-ctrl; rm -rf /tmp/rt_stress_payloads /tmp/rt_stress_stop" >/dev/null 2>&1 || true
   exit "${rc}"
 }
 trap cleanup EXIT INT TERM
@@ -199,14 +199,17 @@ echo "0" > /tmp/rt_snaps_triggered.txt
 # Pre-seed 2,048 pages on Core 0 so initial snapshots + Zstd compaction have live pages
 on -C 0 -p 9r dd if=/tmp/rt_stress_payloads/payload_mix_a.bin of=/dev/zram0 bs=4096 seek=0 count=2048 conv=notrunc >/dev/null 2>&1
 
-# Worker 1 (Core 0, Priority 9): Continuous 12 MiB mixed-entropy block writer & snapshot reader
+# Worker 1 (Core 0, Priority 9): Interleaved count=512 mixed-entropy writes + /dev/zram0 & /dev/zram0.snap reads
 on -C 0 -p 9r sh -c '
+  off=0
   while [ ! -f /tmp/rt_stress_stop ]; do
-    dd if=/tmp/rt_stress_payloads/payload_mix_b.bin of=/dev/zram0 bs=4096 seek=0 count=3072 conv=notrunc >/dev/null 2>&1 || true
+    dd if=/tmp/rt_stress_payloads/payload_mix_b.bin of=/dev/zram0 bs=4096 skip="${off}" seek="${off}" count=512 conv=notrunc >/dev/null 2>&1 || true
     [ -f /tmp/rt_stress_stop ] && break
-    dd if=/dev/zram0.snap of=/dev/null bs=16384 count=256 >/dev/null 2>&1 || true
+    dd if=/dev/zram0 of=/dev/null bs=16384 skip=$((off / 4)) count=128 >/dev/null 2>&1 || true
+    dd if=/dev/zram0.snap of=/dev/null bs=16384 count=64 >/dev/null 2>&1 || true
     [ -f /tmp/rt_stress_stop ] && break
-    dd if=/tmp/rt_stress_payloads/payload_mix_a.bin of=/dev/zram0 bs=4096 seek=0 count=3072 conv=notrunc >/dev/null 2>&1 || true
+    dd if=/tmp/rt_stress_payloads/payload_mix_a.bin of=/dev/zram0 bs=4096 skip="${off}" seek="${off}" count=512 conv=notrunc >/dev/null 2>&1 || true
+    off=$(( (off + 512) % 2560 ))
   done
 ' </dev/null >/dev/null 2>&1 &
 W1_PID=$!
@@ -379,6 +382,8 @@ if not condition_a["mlockall_active"] or not condition_b["mlockall_active"]:
     errors.append("mlockall_active was false in Condition A or Condition B")
 if contention_stats["write_ops"] <= 0:
     errors.append(f"condition_b.contention_stats.write_ops={contention_stats['write_ops']} (expected > 0)")
+if contention_stats["read_ops"] <= 0:
+    errors.append(f"condition_b.contention_stats.read_ops={contention_stats['read_ops']} (expected > 0)")
 if contention_stats["snapshots_triggered"] <= 0:
     errors.append(f"condition_b.contention_stats.snapshots_triggered={contention_stats['snapshots_triggered']} (expected > 0)")
 if contention_stats["runtime_malloc_calls"] != 0:

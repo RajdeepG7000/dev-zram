@@ -1,0 +1,2 @@
+$ /tmp/hello-cow-snap
+[PASS] CoW snapshot gen=6 pages_ref=1 snapshot_latency_us=1 | live="AFTER_OVERWRITE_LIVE_SLOT" | snap="BEFORE_COLLISION_FRAME_001"

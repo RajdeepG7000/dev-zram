@@ -6,7 +6,7 @@ set -euo pipefail
 #      (CRITICAL: never uses QNX_HOST, which qnxsdp-env.sh sets to toolchain path).
 #   2. Deploys build/x86_64/qnx-arm-rt-ctrl (and dev-zram + libzstd.so.1 if needed)
 #      into QNX 8.0 QEMU via scp.
-#   3. Starts dev-zram (if not already running) and Priority-25 qnx-arm-rt-ctrl on :5555.
+#   3. Cleanly restarts dev-zram (--runmask 0x1) and Priority-25 qnx-arm-rt-ctrl on :5555.
 #   4. Launches WSL2 MuJoCo 3D plant (GUI via WSLg by default, or --headless-verify).
 #   5. Cleanly tears down remote qnx-arm-rt-ctrl (and any started helpers) on exit.
 
@@ -47,8 +47,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [ ! -x "${VENV_PYTHON}" ]; then
-  echo "ERROR: MuJoCo Python environment not found at ${VENV_PYTHON}" >&2
-  exit 1
+  echo "=== Bootstrapping Python venv for MuJoCo (${ARM_SCRIPT_DIR}/.venv) ==="
+  python3 -m venv "${ARM_SCRIPT_DIR}/.venv"
+  "${ARM_SCRIPT_DIR}/.venv/bin/pip" install --upgrade pip
+  "${ARM_SCRIPT_DIR}/.venv/bin/pip" install -r "${ARM_SCRIPT_DIR}/requirements.txt"
 fi
 
 if [ ! -f "${ARM_BUILD_DIR}/qnx-arm-rt-ctrl" ] || [ ! -f "${ARM_BUILD_DIR}/dev-zram" ]; then
@@ -80,7 +82,7 @@ fi
 
 echo "=== Deploying qnx-arm-rt-ctrl to QNX 8.0 target (${TARGET_USER}@${TARGET_HOST}:${TARGET_PORT}) ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; mkdir -p /tmp/qnx_stage/lib"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; mkdir -p /tmp/qnx_stage/lib"
 
 scp "${SCP_OPTS[@]}" \
   "${ARM_BUILD_DIR}/qnx-arm-rt-ctrl" \
@@ -96,17 +98,17 @@ for libname in libzstd.so.1 liblz4.so.1; do
   fi
 done
 
-# Start dev-zram pinned to housekeeping Core 0 if /dev/zram0 or /dev/zram0.snap is not already active
-if ! ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" "[ -e /dev/zram0 ] && [ -e /dev/zram0.snap ]" >/dev/null 2>&1; then
-  echo "=== Starting dev-zram on QNX 8.0 (/dev/zram0, 32M disk, 16M limit, --bg-zstd, --rt-prio-cutoff 15, --runmask ${ZRAM_RUNMASK}) ==="
-  scp "${SCP_OPTS[@]}" "${ARM_BUILD_DIR}/dev-zram" "${TARGET_USER}@${TARGET_HOST}:/tmp/dev-zram"
-  ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s -- "${ZRAM_RUNMASK}" <<'REMOTE_ZRAM'
+# Always restart dev-zram cleanly pinned to housekeeping Core 0 so Core-0/Core-1 isolation is guaranteed
+echo "=== Starting dev-zram on QNX 8.0 (/dev/zram0, 32M disk, 16M limit, --bg-zstd, --rt-prio-cutoff 15, --runmask ${ZRAM_RUNMASK}) ==="
+scp "${SCP_OPTS[@]}" "${ARM_BUILD_DIR}/dev-zram" "${TARGET_USER}@${TARGET_HOST}:/tmp/dev-zram"
+ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s -- "${ZRAM_RUNMASK}" <<'REMOTE_ZRAM'
 set -e
 ZRAM_RUNMASK="$1"
 export PATH="/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:${PATH:-}"
 export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}"
 chmod +x /tmp/dev-zram
 slay -f dev-zram >/dev/null 2>&1 || true
+sleep 0.2
 (
   trap '' HUP
   /tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --runmask "${ZRAM_RUNMASK}" \
@@ -122,8 +124,7 @@ echo "ERROR: /dev/zram0 or /dev/zram0.snap did not appear." >&2
 cat /tmp/dev-zram-arm.log >&2 || true
 exit 1
 REMOTE_ZRAM
-  STARTED_DEV_ZRAM=1
-fi
+STARTED_DEV_ZRAM=1
 
 echo "=== Starting Priority-25 qnx-arm-rt-ctrl on QNX 8.0 (TCP :${CTRL_PORT}, --rt-core ${RT_CORE}) ==="
 ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s -- "${CTRL_PORT}" "${COLLISION_THRESH}" "${RT_CORE}" <<'REMOTE_CTRL'

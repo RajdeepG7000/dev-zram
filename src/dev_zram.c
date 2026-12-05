@@ -31,6 +31,7 @@ union _dispatch_context;
 #include <sys/neutrino.h>
 #include <sys/procmgr.h>
 #include <sys/resmgr.h>
+#include <sys/slog2.h>
 #include <sys/stat.h>
 #include <sys/syspage.h>
 #include <sys/trace.h>
@@ -57,6 +58,7 @@ union _dispatch_context;
 
 #define ZRAM_RESMGR_MSG_MAX      65536U
 #define ZRAM_IO_CHUNK_BYTES      16384U
+#define ZRAM_OCB_POOL_CAP        64U
 #define ZRAM_BG_TICK_NS          25000000ULL  /* 25 ms compactor scan period */
 #define ZRAM_BG_COLD_AGE_NS      80000000ULL  /* 80 ms idle threshold */
 #define ZRAM_BG_PRIO             8
@@ -94,6 +96,75 @@ typedef struct bg_compactor_ctx {
     pthread_cond_t   cv;
     bool             stop;
 } bg_compactor_ctx_t;
+
+static slog2_buffer_t g_slog_buf = NULL;
+static atomic_bool    g_enospc_logged = ATOMIC_VAR_INIT(false);
+
+/*
+ * Static 64-slot OCB bitmap pool wired via iofunc_funcs_t so even open()/close()
+ * perform zero runtime libc calloc()/free() calls.
+ */
+static pthread_mutex_t g_ocb_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t        g_ocb_free_mask = UINT64_MAX;
+static iofunc_ocb_t    g_ocb_pool[ZRAM_OCB_POOL_CAP];
+
+static iofunc_ocb_t *zram_ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
+{
+    (void)ctp;
+    (void)attr;
+    pthread_mutex_lock(&g_ocb_lock);
+    if (g_ocb_free_mask == 0ULL) {
+        pthread_mutex_unlock(&g_ocb_lock);
+        errno = ENOMEM;
+        return NULL;
+    }
+    unsigned idx = (unsigned)__builtin_ctzll(g_ocb_free_mask);
+    g_ocb_free_mask &= ~(1ULL << idx);
+    pthread_mutex_unlock(&g_ocb_lock);
+
+    iofunc_ocb_t *ocb = &g_ocb_pool[idx];
+    memset(ocb, 0, sizeof(*ocb));
+    return ocb;
+}
+
+static void zram_ocb_free(iofunc_ocb_t *ocb)
+{
+    if (ocb == NULL) {
+        return;
+    }
+    uintptr_t base = (uintptr_t)&g_ocb_pool[0];
+    uintptr_t end  = (uintptr_t)&g_ocb_pool[ZRAM_OCB_POOL_CAP];
+    uintptr_t ptr  = (uintptr_t)ocb;
+    if (ptr >= base && ptr < end) {
+        unsigned idx = (unsigned)((ptr - base) / sizeof(iofunc_ocb_t));
+        pthread_mutex_lock(&g_ocb_lock);
+        g_ocb_free_mask |= (1ULL << idx);
+        pthread_mutex_unlock(&g_ocb_lock);
+    }
+}
+
+static iofunc_funcs_t g_zram_ocb_funcs = {
+    _IOFUNC_NFUNCS,
+    zram_ocb_calloc,
+    zram_ocb_free,
+    NULL,
+    NULL,
+    NULL
+};
+
+static void zram_slog_init(void)
+{
+    slog2_buffer_set_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.buffer_set_name = "dev-zram";
+    cfg.num_buffers = 1;
+    cfg.verbosity_level = SLOG2_INFO;
+    cfg.buffer_config[0].buffer_name = "main";
+    cfg.buffer_config[0].num_pages = 2; /* 8 KiB shared-memory ring */
+    if (slog2_register(&cfg, &g_slog_buf, 0U) != 0) {
+        g_slog_buf = NULL;
+    }
+}
 
 static inline zram_dev_node_t *zram_node_from_ocb(iofunc_ocb_t *ocb)
 {
@@ -266,7 +337,8 @@ static int zram_io_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb
             (msg->i.combine_len & _IO_COMBINE_FLAG) == 0U) {
             memcpy(&xoff, (const uint8_t *)msg + sizeof(msg->i), sizeof(xoff));
         } else {
-            if (resmgr_msgread(ctp, &xoff, sizeof(xoff), sizeof(msg->i)) !=
+            if (resmgr_msgread(ctp, &xoff, sizeof(xoff),
+                               ctp->offset + sizeof(msg->i)) !=
                 (ssize_t)sizeof(xoff)) {
                 return EFAULT;
             }
@@ -416,7 +488,8 @@ static int zram_io_write(resmgr_context_t *ctp, io_write_t *msg, iofunc_ocb_t *o
             (msg->i.combine_len & _IO_COMBINE_FLAG) == 0U) {
             memcpy(&xoff, (const uint8_t *)msg + sizeof(msg->i), sizeof(xoff));
         } else {
-            if (resmgr_msgread(ctp, &xoff, sizeof(xoff), sizeof(msg->i)) !=
+            if (resmgr_msgread(ctp, &xoff, sizeof(xoff),
+                               ctp->offset + sizeof(msg->i)) !=
                 (ssize_t)sizeof(xoff)) {
                 return EFAULT;
             }
@@ -463,7 +536,7 @@ static int zram_io_write(resmgr_context_t *ctp, io_write_t *msg, iofunc_ocb_t *o
         while (rem > 0U) {
             size_t chunk = (rem > sizeof(chunk_buf)) ? sizeof(chunk_buf) : rem;
             ssize_t got = resmgr_msgread(ctp, chunk_buf, chunk,
-                                         hdr_bytes + total_written);
+                                         ctp->offset + hdr_bytes + total_written);
             if (got <= 0) {
                 rc = (got < 0) ? errno : EFAULT;
                 break;
@@ -482,8 +555,21 @@ static int zram_io_write(resmgr_context_t *ctp, io_write_t *msg, iofunc_ocb_t *o
         }
     }
 
+    if (rc == ENOSPC &&
+        !atomic_exchange_explicit(&g_enospc_logged, true, memory_order_relaxed) &&
+        g_slog_buf != NULL) {
+        zram_stats_t est;
+        if (zram_store_get_stats(node->store, &est) == 0) {
+            (void)slog2f(g_slog_buf, 102U, SLOG2_WARNING,
+                         "dev-zram: mem_limit/slab ENOSPC enforced on %s "
+                         "(slab_used=%" PRIu64 "/%" PRIu64 " B, mem_limit=%" PRIu64 " B)",
+                         node->dev_path, est.slab_used_bytes,
+                         est.slab_arena_bytes, est.mem_limit_bytes);
+        }
+    }
+
     iofunc_attr_lock(&node->attr);
-    if (rc != 0) {
+    if (rc != 0 && total_written == 0U) {
         return rc;
     }
 
@@ -617,12 +703,17 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
         zram_trace_str(node, ZRAM_TRACE_EVT_DEVCTL, "zram devctl RESET");
         iofunc_attr_unlock(&node->attr);
         int rc = zram_store_reset(node->store);
+        if (rc == 0) {
+            atomic_store_explicit(&g_enospc_logged, false, memory_order_relaxed);
+            if (node->snap_sibling != NULL) {
+                iofunc_attr_lock(&node->snap_sibling->attr);
+                node->snap_sibling->attr.nbytes = 0;
+                iofunc_attr_unlock(&node->snap_sibling->attr);
+            }
+        }
         iofunc_attr_lock(&node->attr);
         if (rc != 0) {
             return rc;
-        }
-        if (node->snap_sibling != NULL) {
-            node->snap_sibling->attr.nbytes = 0;
         }
         node->attr.flags |= (IOFUNC_ATTR_MTIME | IOFUNC_ATTR_CTIME);
         memset(&msg->o, 0, sizeof(msg->o));
@@ -634,7 +725,8 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
             return EBADF;
         }
         zram_range_t rng;
-        if (resmgr_msgread(ctp, &rng, sizeof(rng), sizeof(msg->i)) !=
+        if (resmgr_msgread(ctp, &rng, sizeof(rng),
+                           ctp->offset + sizeof(msg->i)) !=
             (ssize_t)sizeof(rng)) {
             return EFAULT;
         }
@@ -662,7 +754,8 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
         }
         uint64_t limit_bytes = 0ULL;
         if (resmgr_msgread(ctp, &limit_bytes, sizeof(limit_bytes),
-                           sizeof(msg->i)) != (ssize_t)sizeof(limit_bytes)) {
+                           ctp->offset + sizeof(msg->i)) !=
+            (ssize_t)sizeof(limit_bytes)) {
             return EFAULT;
         }
         if (node->trace_enabled) {
@@ -683,25 +776,27 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
     case DCMD_ZRAM_GET_PAGEMAP: {
         zram_trace_str(node, ZRAM_TRACE_EVT_DEVCTL, "zram devctl GET_PAGEMAP");
         uint32_t hdr[2] = { 0U, ZRAM_PAGEMAP_MAX_ENTRIES };
-        if (resmgr_msgread(ctp, hdr, sizeof(hdr), sizeof(msg->i)) !=
+        if (resmgr_msgread(ctp, hdr, sizeof(hdr),
+                           ctp->offset + sizeof(msg->i)) !=
             (ssize_t)sizeof(hdr)) {
             return EFAULT;
         }
-        zram_pagemap_req_t *req = (zram_pagemap_req_t *)_DEVCTL_DATA(msg->o);
-        memset(req, 0, sizeof(*req));
-        req->start_page = hdr[0];
-        req->count = hdr[1];
+        zram_pagemap_req_t req;
+        memset(&req, 0, sizeof(req));
+        req.start_page = hdr[0];
+        req.count = hdr[1];
 
         iofunc_attr_unlock(&node->attr);
-        int rc = zram_store_get_pagemap(node->store, req);
+        int rc = zram_store_get_pagemap(node->store, &req);
         iofunc_attr_lock(&node->attr);
         if (rc != 0) {
             return rc;
         }
 
         memset(&msg->o, 0, sizeof(msg->o));
-        msg->o.nbytes = sizeof(*req);
-        return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + sizeof(*req));
+        msg->o.nbytes = sizeof(req);
+        memcpy(_DEVCTL_DATA(msg->o), &req, sizeof(req));
+        return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + sizeof(req));
     }
 
     case DCMD_ZRAM_SNAPSHOT:
@@ -711,15 +806,28 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
 
         iofunc_attr_unlock(&node->attr);
         int rc = zram_store_snapshot(node->store, &sinfo);
+        if (rc == 0) {
+            if (node->snap_sibling != NULL) {
+                iofunc_attr_lock(&node->snap_sibling->attr);
+                node->snap_sibling->attr.nbytes = (off_t)sinfo.disksize_bytes;
+                node->snap_sibling->attr.flags |=
+                    (IOFUNC_ATTR_MTIME | IOFUNC_ATTR_CTIME);
+                iofunc_attr_unlock(&node->snap_sibling->attr);
+            }
+            if (g_slog_buf != NULL) {
+                (void)slog2f(g_slog_buf, 105U, SLOG2_INFO,
+                             "dev-zram: CoW snapshot gen=%" PRIu64
+                             " pages_ref=%" PRIu64 " latency_us=%" PRIu64
+                             " on %s.snap",
+                             sinfo.snapshot_generation,
+                             sinfo.pages_referenced,
+                             sinfo.snapshot_latency_us,
+                             node->dev_path);
+            }
+        }
         iofunc_attr_lock(&node->attr);
         if (rc != 0) {
             return rc;
-        }
-
-        if (node->snap_sibling != NULL) {
-            node->snap_sibling->attr.nbytes = (off_t)sinfo.disksize_bytes;
-            node->snap_sibling->attr.flags |=
-                (IOFUNC_ATTR_MTIME | IOFUNC_ATTR_CTIME);
         }
 
         if (node->trace_enabled) {
@@ -894,6 +1002,29 @@ static int apply_inherited_runmask(uint64_t mask, uint64_t *effective_out)
     return 0;
 }
 
+/*
+ * Lock down unneeded QNX 8.0 microkernel abilities (root + nonroot) once paths
+ * are attached and the static POOL_FLAG_RESERVE worker pool is running.
+ */
+static int apply_procmgr_sandbox(void)
+{
+    const unsigned deny_lock = PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT |
+                               PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK;
+    int rc = procmgr_ability(
+        0,
+        deny_lock | PROCMGR_AID_SPAWN,
+        deny_lock | PROCMGR_AID_FORK,
+        deny_lock | PROCMGR_AID_PATHSPACE,
+        deny_lock | PROCMGR_AID_MOUNTIFS,
+        deny_lock | PROCMGR_AID_SETUID,
+        deny_lock | PROCMGR_AID_SETGID,
+        deny_lock | PROCMGR_AID_CHROOT,
+        deny_lock | PROCMGR_AID_REBOOT,
+        deny_lock | PROCMGR_AID_MEM_PHYS,
+        PROCMGR_AID_EOL);
+    return (rc == EOK) ? 0 : ((rc > 0) ? rc : errno);
+}
+
 static void print_usage(const char *prog)
 {
     fprintf(stderr,
@@ -1046,6 +1177,17 @@ int main(int argc, char **argv)
     (void)snprintf(stats_path, sizeof(stats_path), "%s.stats", dev_path);
     (void)snprintf(snap_path, sizeof(snap_path), "%s.snap", dev_path);
 
+    zram_slog_init();
+
+    {
+        pthread_mutexattr_t ocb_mattr;
+        if (pthread_mutexattr_init(&ocb_mattr) == 0) {
+            (void)pthread_mutexattr_setprotocol(&ocb_mattr, PTHREAD_PRIO_INHERIT);
+            (void)pthread_mutex_init(&g_ocb_lock, &ocb_mattr);
+            (void)pthread_mutexattr_destroy(&ocb_mattr);
+        }
+    }
+
     zram_store_t *store = NULL;
     int rc = zram_store_create(disksize_bytes, mem_limit_bytes, &store);
     if (rc != 0) {
@@ -1095,6 +1237,7 @@ int main(int argc, char **argv)
     iofunc_attr_init(&snap_node.attr, S_IFREG | 0444, NULL, NULL);
     snap_node.mount.conf = IOFUNC_PC_SYNC_IO;
     snap_node.mount.blocksize = (int32_t)ZRAM_PAGE_SIZE;
+    snap_node.mount.funcs = &g_zram_ocb_funcs;
     snap_node.attr.mount = &snap_node.mount;
     snap_node.attr.nbytes = 0;
     snap_node.kind = ZRAM_NODE_SNAP;
@@ -1110,6 +1253,7 @@ int main(int argc, char **argv)
     iofunc_attr_init(&block_node.attr, S_IFREG | 0660, NULL, NULL);
     block_node.mount.conf = IOFUNC_PC_SYNC_IO;
     block_node.mount.blocksize = (int32_t)ZRAM_PAGE_SIZE;
+    block_node.mount.funcs = &g_zram_ocb_funcs;
     block_node.attr.mount = &block_node.mount;
     block_node.attr.nbytes = (off_t)disksize_bytes;
     block_node.kind = ZRAM_NODE_BLOCK;
@@ -1125,6 +1269,7 @@ int main(int argc, char **argv)
     iofunc_attr_init(&stats_node.attr, S_IFREG | 0444, NULL, NULL);
     stats_node.mount.conf = IOFUNC_PC_SYNC_IO;
     stats_node.mount.blocksize = (int32_t)ZRAM_PAGE_SIZE;
+    stats_node.mount.funcs = &g_zram_ocb_funcs;
     stats_node.attr.mount = &stats_node.mount;
     stats_node.kind = ZRAM_NODE_STATS;
     stats_node.store = store;
@@ -1171,6 +1316,19 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    if (daemonize) {
+        if (procmgr_daemon(EXIT_SUCCESS, PROCMGR_DAEMON_KEEPUMASK) == -1) {
+            perror("dev-zram: procmgr_daemon");
+            (void)resmgr_detach(dpp, snap_id, _RESMGR_DETACH_ALL);
+            (void)resmgr_detach(dpp, stats_id, _RESMGR_DETACH_ALL);
+            (void)resmgr_detach(dpp, block_id, _RESMGR_DETACH_ALL);
+            (void)dispatch_destroy(dpp);
+            (void)ChannelDestroy(chid);
+            zram_store_destroy(store);
+            return EXIT_FAILURE;
+        }
+    }
+
     pthread_attr_t pattr;
     (void)pthread_attr_init(&pattr);
     (void)pthread_attr_setstacksize(&pattr, 256U * 1024U);
@@ -1187,10 +1345,10 @@ int main(int argc, char **argv)
     pool_attr.lo_water      = (unsigned short)num_threads;
     pool_attr.increment     = 1U;
     pool_attr.hi_water      = (unsigned short)num_threads;
-    pool_attr.maximum       = (unsigned short)(num_threads * 2U);
+    pool_attr.maximum       = (unsigned short)num_threads;
     pool_attr.tid_name      = "zram-worker";
 
-    thread_pool_t *tpp = thread_pool_create(&pool_attr, 0U);
+    thread_pool_t *tpp = thread_pool_create(&pool_attr, POOL_FLAG_RESERVE);
     if (tpp == NULL) {
         perror("dev-zram: thread_pool_create");
         (void)pthread_attr_destroy(&pattr);
@@ -1204,37 +1362,6 @@ int main(int argc, char **argv)
     }
 
     zram_trace_str(&block_node, ZRAM_TRACE_EVT_LIFE, "dev-zram v2 online");
-
-    if (daemonize) {
-        if (procmgr_daemon(EXIT_SUCCESS, PROCMGR_DAEMON_KEEPUMASK) == -1) {
-            perror("dev-zram: procmgr_daemon");
-            (void)thread_pool_destroy(tpp);
-            (void)pthread_attr_destroy(&pattr);
-            (void)resmgr_detach(dpp, snap_id, _RESMGR_DETACH_ALL);
-            (void)resmgr_detach(dpp, stats_id, _RESMGR_DETACH_ALL);
-            (void)resmgr_detach(dpp, block_id, _RESMGR_DETACH_ALL);
-            (void)dispatch_destroy(dpp);
-            (void)ChannelDestroy(chid);
-            zram_store_destroy(store);
-            return EXIT_FAILURE;
-        }
-    } else {
-        char rmask_str[32];
-        if (have_runmask) {
-            (void)snprintf(rmask_str, sizeof(rmask_str),
-                           "0x%" PRIx64, effective_runmask);
-        } else {
-            (void)snprintf(rmask_str, sizeof(rmask_str), "all");
-        }
-        fprintf(stdout,
-                "dev-zram: attached %s (+ %s, %s) size=%" PRIu64 "B mem_limit=%" PRIu64
-                "B threads=%u runmask=%s bg_zstd=%s rt_cutoff=%d trace=%s\n",
-                dev_path, stats_path, snap_path,
-                disksize_bytes, mem_limit_bytes, num_threads, rmask_str,
-                bg_zstd ? "on" : "off", rt_prio_cutoff,
-                trace_enabled ? "on" : "off");
-        (void)fflush(stdout);
-    }
 
     bg_compactor_ctx_t bg_ctx;
     pthread_t bg_tid;
@@ -1280,10 +1407,60 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    int sb_rc = apply_procmgr_sandbox();
+    bool sandbox_locked = (sb_rc == 0);
+
+    char rmask_str[32];
+    if (have_runmask) {
+        (void)snprintf(rmask_str, sizeof(rmask_str),
+                       "0x%" PRIx64, effective_runmask);
+    } else {
+        (void)snprintf(rmask_str, sizeof(rmask_str), "all");
+    }
+
+    if (g_slog_buf != NULL) {
+        zram_stats_t init_st;
+        memset(&init_st, 0, sizeof(init_st));
+        (void)zram_store_get_stats(store, &init_st);
+        (void)slog2f(g_slog_buf, 100U, SLOG2_INFO,
+                     "dev-zram online: dev=%s size=%" PRIu64 "B slab_arena=%" PRIu64
+                     "B mem_limit=%" PRIu64 "B threads=%u(reserve) ocb_pool=%u "
+                     "runmask=%s bg_zstd=%s rt_cutoff=%d",
+                     dev_path, disksize_bytes, init_st.slab_arena_bytes,
+                     mem_limit_bytes, num_threads, ZRAM_OCB_POOL_CAP,
+                     rmask_str, bg_zstd ? "on" : "off", rt_prio_cutoff);
+        if (sandbox_locked) {
+            (void)slog2f(g_slog_buf, 101U, SLOG2_INFO,
+                         "dev-zram procmgr_ability sandbox locked "
+                         "(denied: SPAWN,FORK,PATHSPACE,MOUNTIFS,SETUID,SETGID,CHROOT,REBOOT,MEM_PHYS)");
+        } else {
+            (void)slog2f(g_slog_buf, 101U, SLOG2_WARNING,
+                         "dev-zram procmgr_ability returned %d (%s)",
+                         sb_rc, strerror(sb_rc));
+        }
+    }
+
+    if (!daemonize) {
+        fprintf(stdout,
+                "dev-zram: attached %s (+ %s, %s) size=%" PRIu64 "B mem_limit=%" PRIu64
+                "B threads=%u runmask=%s bg_zstd=%s rt_cutoff=%d trace=%s sandbox=%s\n",
+                dev_path, stats_path, snap_path,
+                disksize_bytes, mem_limit_bytes, num_threads, rmask_str,
+                bg_zstd ? "on" : "off", rt_prio_cutoff,
+                trace_enabled ? "on" : "off",
+                sandbox_locked ? "locked" : "warn");
+        (void)fflush(stdout);
+    }
+
     int sig = 0;
     (void)sigwait(&sigset, &sig);
 
     zram_trace_str(&block_node, ZRAM_TRACE_EVT_LIFE, "dev-zram shutting down");
+    if (g_slog_buf != NULL) {
+        (void)slog2f(g_slog_buf, 109U, SLOG2_INFO,
+                     "dev-zram shutting down cleanly on %s (signal=%d)",
+                     dev_path, sig);
+    }
 
     if (bg_running) {
         pthread_mutex_lock(&bg_ctx.mtx);

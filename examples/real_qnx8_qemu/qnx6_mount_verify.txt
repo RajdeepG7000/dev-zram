@@ -4,7 +4,7 @@ QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
 zramctl: reset /dev/zram0 complete
 
 $ devb-loopback blk cache=512k,vnode=256,ncache=256,delwri=0 loopback nio=0,denyno,blksz=4096,fd=/dev/zram0 &
-brw-------  1 root root 6,   0 2026-12-05 06:51 /dev/lo0
+brw-------  1 root root 6,   0 2026-12-05 12:31 /dev/lo0
 
 $ mkqnx6fs -q /dev/lo0
 
@@ -17,17 +17,17 @@ $ df -k /mnt/zram
 Checksums on /mnt/zram (qnx6):
   automotive_adas.slog2 : 2561720225:1228800
   robotics_flight.slog2 : 2561720225:1228800
-  dev-zram.elf.bak      : 1801060025:56064 (expected 1801060025:56064)
+  dev-zram.elf.bak      : 933351840:56592 (expected 933351840:56592)
 
 === Concurrent SH_DENYNO check: zramctl status /dev/zram0 while /mnt/zram is mounted ===
 Device:             /dev/zram0
 Logical Disk Size:  32 MiB (33554432 B)
 Physical Mem Limit: 16 MiB (16777216 B)
 Original Data:      3.22 MiB (3375104 B)
-Compressed Data:    419.37 KiB (429437 B)
-Total RAM Used:     496.38 KiB (508288 B) (peak: 496.63 KiB (508544 B))
-Slab Arena (mmap):  496.38 KiB (508288 B) used / 16 MiB (16777216 B) (runtime_malloc_calls=0)
-Compression Ratio:  7.86x (RAM saved: 84.94%)
+Compressed Data:    421.33 KiB (431447 B)
+Total RAM Used:     537.06 KiB (549947 B) (peak: 537.31 KiB (550203 B))
+Slab Arena (mmap):  537.06 KiB (549947 B) used / 16 MiB (16777216 B) (runtime_malloc_calls=0)
+Compression Ratio:  7.82x (RAM saved: 83.71%)
 Pages (4 KiB):      824 used / 8192 total (free=7368, zero=191, lz4=631, zstd=2, raw=0)
 Priority Writes:    rt_fastpath=4 std=583 bg_zstd_compactions=2
 CoW Snapshot:       inactive (latency=0 us, cow_faults=0)
@@ -36,16 +36,16 @@ Operations:         read=78 write=587 discard=0 (failed_reads=0, failed_writes=0
 $ ls -lh /mnt/zram/slog2 /mnt/zram/traces /mnt/zram/episodes
 /mnt/zram/episodes:
 total 1.0K
--rw-r--r--  1 root root 512K 2026-12-05 06:51 zero_ring.bin
+-rw-r--r--  1 root root 512K 2026-12-05 12:31 zero_ring.bin
 
 /mnt/zram/slog2:
 total 4.6K
--rw-r--r--  1 root root 1.1M 2026-12-05 06:51 automotive_adas.slog2
--rw-r--r--  1 root root 1.1M 2026-12-05 06:51 robotics_flight.slog2
+-rw-r--r--  1 root root 1.1M 2026-12-05 12:31 automotive_adas.slog2
+-rw-r--r--  1 root root 1.1M 2026-12-05 12:31 robotics_flight.slog2
 
 /mnt/zram/traces:
 total 110
--rwxr-xr-x  1 root root 55K 2026-12-05 06:51 dev-zram.elf.bak
+-rwxr-xr-x  1 root root 55K 2026-12-05 12:31 dev-zram.elf.bak
 
 $ df -k /mnt/zram
 /dev/lo0                   32752      4256     28496      13%  /mnt/zram/      

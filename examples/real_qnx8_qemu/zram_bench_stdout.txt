@@ -5,12 +5,12 @@ Target: QNX 8.0.0 2026/10/30-09:10:05EDT (x86pc) | Device: /dev/zram0 (disksize=
 [PASS] mem_limit ENOSPC check (cap=64 KiB, ok_pages=16, failed_writes=1)
 [PASS] unaligned cross-page RMW check (crc32=0x12f7e6e3)
 [PASS] 4-thread concurrent pread/pwrite CRC32 stress (2048 ops)
-[PASS] synthetic zero_bss        stored=      0 B ratio=4096.00x W=  24.4 MB/s (p50=105.8us p99=1456.0us) R=  30.1 MB/s (p50=57.2us p99=1093.3us)
-[PASS] synthetic can_telemetry   stored= 383330 B ratio=   2.74x W=  30.4 MB/s (p50=59.0us p99=929.7us) R=  28.3 MB/s (p50=105.4us p99=944.2us)
-[PASS] synthetic qnx_slog2       stored= 208281 B ratio=   5.03x W=  29.2 MB/s (p50=72.0us p99=666.6us) R=  22.3 MB/s (p50=71.3us p99=1454.4us)
-[PASS] synthetic elf_binary      stored= 501909 B ratio=   2.09x W=  16.9 MB/s (p50=122.8us p99=1938.9us) R=  22.3 MB/s (p50=71.3us p99=1518.3us)
-[PASS] synthetic random_entropy  stored=1048576 B ratio=   1.00x W=  25.1 MB/s (p50=89.8us p99=1623.2us) R=  28.6 MB/s (p50=82.7us p99=1154.5us)
-[PASS] synthetic robot_episode   stored= 400166 B ratio=   2.62x W=  19.2 MB/s (p50=106.2us p99=1383.4us) R=  24.3 MB/s (p50=57.6us p99=1880.0us)
-[PASS] Zstd compaction + CoW Snapshot check (pages_zstd=320, bg_compactions=368, snap_lat=5 us, cow_faults=16)
-=== Summary: integrity=PASSED ratio=4.60x ram_saved=54.98% (orig=5144576 B -> compr=1118242 B, zstd_pages=944, snap_lat=5 us) ===
+[PASS] synthetic zero_bss        stored=      0 B ratio=4096.00x W= 328.6 MB/s (p50=3.1us p99=79.3us) R= 317.2 MB/s (p50=7.7us p99=45.9us)
+[PASS] synthetic can_telemetry   stored= 383330 B ratio=   2.74x W= 166.8 MB/s (p50=23.5us p99=99.9us) R= 288.6 MB/s (p50=3.9us p99=50.4us)
+[PASS] synthetic qnx_slog2       stored= 208281 B ratio=   5.03x W= 169.7 MB/s (p50=22.2us p99=87.5us) R= 294.0 MB/s (p50=4.3us p99=52.3us)
+[PASS] synthetic elf_binary      stored= 501909 B ratio=   2.09x W= 195.5 MB/s (p50=25.7us p99=75.3us) R= 302.2 MB/s (p50=4.6us p99=51.2us)
+[PASS] synthetic random_entropy  stored=1048576 B ratio=   1.00x W= 287.0 MB/s (p50=6.5us p99=52.0us) R= 490.0 MB/s (p50=3.6us p99=61.0us)
+[PASS] synthetic robot_episode   stored= 400166 B ratio=   2.62x W= 171.9 MB/s (p50=24.0us p99=73.1us) R= 299.9 MB/s (p50=4.2us p99=50.8us)
+[PASS] Zstd compaction + CoW Snapshot check (pages_zstd=896, bg_compactions=944, snap_lat=5 us, cow_faults=16)
+=== Summary: integrity=PASSED ratio=4.51x ram_saved=69.05% (orig=5144576 B -> compr=1140826 B, zstd_pages=896, snap_lat=5 us) ===
 Wrote JSON benchmark report -> /tmp/zram_bench_report.json
