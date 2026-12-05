@@ -111,7 +111,7 @@ describe('Authentic QNX OS 8.0 Synthetic Stress & 3-Thread Physical AI Captures 
     assert.equal(parsed.report.page_map_sample.length, 256);
   });
 
-  it('matches live QEMU physical_ai_episode_report.json byte-for-byte (34.78 us p50, 0.18 us halt, 5 us snap)', () => {
+  it('matches live QEMU physical_ai_episode_report.json byte-for-byte (53.47 us p50, 0.37 us halt, 13 us snap)', () => {
     const raw = fs.readFileSync(path.join(dataDir, 'real_qnx8_physical_ai_report.json'), 'utf8');
     const originPath = path.join(originDir, 'physical_ai_episode_report.json');
     if (fs.existsSync(originPath)) {
@@ -122,16 +122,16 @@ describe('Authentic QNX OS 8.0 Synthetic Stress & 3-Thread Physical AI Captures 
     const parsed = parsePhysicalAiReport(raw, 'real_qnx8_physical_ai_report.json');
     assert.equal(parsed.isPlaceholder, false);
     assert.equal(parsed.report.data_source, 'simulated_episode');
-    assert.equal(parsed.report.summary.p50_jitter_us, 34.78);
-    assert.equal(parsed.report.summary.max_jitter_us, 1319.57);
+    assert.equal(parsed.report.summary.p50_jitter_us, 53.47);
+    assert.equal(parsed.report.summary.max_jitter_us, 1034.33);
     assert.ok(parsed.report.summary.max_jitter_us < 2000);
     assert.equal(parsed.report.summary.deadline_misses, 0);
     assert.equal(parsed.report.summary.spsc_ring_drops, 0);
-    assert.equal(parsed.report.summary.collision_time_s, 4.0);
-    assert.equal(parsed.report.summary.collision_halt_latency_us, 0.18);
-    assert.equal(parsed.report.summary.snapshot_latency_us, 5.0);
-    assert.equal(parsed.report.summary.rt_fastpath_writes, 2994);
-    assert.equal(parsed.report.summary.compression_ratio, 4.18);
+    assert.equal(parsed.report.summary.collision_time_s, 3.99);
+    assert.equal(parsed.report.summary.collision_halt_latency_us, 0.37);
+    assert.equal(parsed.report.summary.snapshot_latency_us, 13.0);
+    assert.equal(parsed.report.summary.rt_fastpath_writes, 2995);
+    assert.equal(parsed.report.summary.compression_ratio, 4.21);
     assert.equal(parsed.report.summary.flash_writes_bytes, 0);
     assert.equal(parsed.report.summary.replay_frames_verified, 1500);
     assert.equal(parsed.report.summary.replay_crc32_match, true);

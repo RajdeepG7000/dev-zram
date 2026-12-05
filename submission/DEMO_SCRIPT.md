@@ -1,20 +1,20 @@
 # `dev-zram` Demo Video Script — Target Runtime: `2:40` (Strictly Under `2:45` / `3:00`)
 
 > **Compliance & Pacing Rules (Verified Before Recording):**
-> - **Total Runtime:** **`2:40` (`160 seconds`, `281` whitespace-delimited words @ `105 WPM` allowing natural pronunciation of QNX/C identifiers)** — Beat 1 trimmed to **54 words (`130 WPM`)** for a calm, authoritative hook, and the **final `55 seconds` (`1:45 – 2:40`) dedicated to the 3D MuJoCo 6-DOF Robot Arm + HUD-annotated `arm_demo_backup.mp4` (`0.49 MiB`) alongside `dev-zram Studio`**.
+> - **Total Runtime:** **`2:40` (`160 seconds`, `292` whitespace-delimited words @ `110 WPM` allowing natural pronunciation of QNX/C identifiers)** — Beat 1 trimmed to **54 words (`130 WPM`)** for a calm, authoritative hook, and the **final `55 seconds` (`1:45 – 2:40`) dedicated to the 3D MuJoCo 6-DOF Robot Arm + keynote `arm_demo_backup.mp4` (`1280x720 @ 30 FPS`, `9.50 s`, `285` frames, `0.98 MiB`) alongside `dev-zram Studio`**.
 > - **Audio & Visual Policy:** **ZERO background music** and **ZERO third-party corporate logos or trademarks**.
 > - **Measurement & Scope Labels:** State explicitly that all benchmarks are **measured on QNX 8.0 QEMU + KVM**, contrast MMU swap jitter vs. opt-in user-space storage, cite NHTSA `21V-035` as Linux MCUv1 eMMC wear evidence (never implying QNX), note camera media gets `1.00x`, and describe the robot arm demo as **simulated robot episodes**.
 
 ---
 
-## Timing Breakdown (`160s` = `2:40` Total, `281` Words)
+## Timing Breakdown (`160s` = `2:40` Total, `292` Words)
 
 | Beat | Timestamp | Duration | Words / Rate | Focus |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. RTOS Hook & Problem** | `0:00 – 0:25` | `25s` | `54w` (`130 WPM`) | Why QNX 8.0 rejects MMU swap; 35% plumbing study, `21V-035` eMMC wear & `dev-zram` |
 | **2. Zero-Malloc, Sandbox & `fs-qnx6`** | `0:25 – 1:00` | `35s` | `57w` (`98 WPM`) | 50k churn (`0` `malloc`), `procmgr_ability()` + `slog2`, & `/mnt/zram` `fs-qnx6.so` (`7.82x`) |
-| **3. Real-Data, `+8.9 us` A/B & Codelab** | `1:00 – 1:45` | `45s` | `76w` (`101 WPM`) | 13-file corpus (`1.81x` vs `1.80x` CLI), `182k`-op A/B isolation (`0` misses) & `claat` codelab |
-| **4. 3D Simulated 6-DOF Arm Finale** | `1:45 – 2:40` | **`55s`** | `94w` (`103 WPM`) | **Wired Core-1 500 Hz QNX RT (`34.78 us` p50), `0.18 us` halt, `5.0 us` snapshot & HUD replay** |
+| **3. Real-Data, `+8.9 us` A/B & Codelab** | `1:00 – 1:45` | `45s` | `77w` (`103 WPM`) | 13-file corpus (`1.81x` vs `1.80x` CLI), `182k`-op A/B isolation (`0` misses) & `claat` codelab |
+| **4. 3D Simulated 6-DOF Arm Finale** | `1:45 – 2:40` | **`55s`** | `104w` (`113 WPM`) | **Wired Core-1 500 Hz QNX RT (`53.47 us` p50), `0.37 us` halt, `13.0 us` snapshot & 3D violet replay** |
 
 ---
 
@@ -46,8 +46,8 @@
 
 ---
 
-### Beat 4 — `1:45 – 2:40` (`55s` Finale, `94 words` @ `103 WPM`) | 3D Simulated 6-DOF Arm & Replay
+### Beat 4 — `1:45 – 2:40` (`55s` Finale, `104 words` @ `113 WPM`) | 3D Simulated 6-DOF Arm & Replay
 - **On Screen:**
-  - Side-by-side: **Left** plays the HUD-annotated 3D MuJoCo 6-DOF arm (`arm_demo_backup.mp4` / live WSLg) showing Act 1 (`LIVE 500 Hz`), Act 2 (`COLLISION HALT + SNAPSHOT`), and Act 3 (`REPLAY FROM /dev/zram0.snap`); **Right** shows `dev-zram Studio` **Physical AI Incident Snapshot & Trajectory Replay** scrubber.
+  - Side-by-side: **Left** plays the keynote 3D MuJoCo 6-DOF arm (`arm_demo_backup.mp4`, `1280x720 @ 30 FPS`, `9.50 s` / `285` frames, `0.98 MiB`) with studio gradient scene, FK-aligned cyan waypoint arc, grounded tabletop motorized linear-rail safety bumper pylon (`t = 3.99 s`, peak `61.40 N·m`), per-frame glassmorphism live HUD, frosted-glass transition slate, and glowing 3D violet replay trail; **Right** shows `dev-zram Studio` **Physical AI Incident Snapshot & Trajectory Replay** scrubber.
 - **Voiceover:**
-  > *"Finally, watch `dev-zram` record simulated six-axis robot episodes with realistic sensor noise. On Core 1, our `mlockall`-wired Priority-25 500-hertz QNX control loop runs at `34.8` microseconds median jitter with zero socket, file, or `snprintf` calls, pushing headers over a lock-free ring to a Priority-16 Core-0 recorder writing directly to `/dev/zram0` with zero flash writes. At `t = 4.0` seconds, an obstacle collision strikes: QNX maintains zero missed deadlines, computes the internal halt command in `0.18` microseconds, and triggers a `5.0`-microsecond Copy-on-Write snapshot, replaying all 1,500 pre-collision frames from `/dev/zram0.snap` with 100 percent CRC32 verification."*
+  > *"Finally, watch `dev-zram` record `2,995` frames of simulated six-axis robot episodes at `4.21x` compression. On Core 1, our `mlockall`-wired Priority-25 500-hertz QNX control loop tracks the cyan waypoint arc at `53.5` microseconds median jitter with zero socket, file, or `snprintf` calls, pushing headers over a lock-free ring to a Priority-16 Core-0 recorder writing to `/dev/zram0` with zero flash writes. At `t = 3.99` seconds, the grounded linear-rail safety pylon slides into contact: QNX maintains zero missed deadlines, computes the halt command in `0.37` microseconds, and triggers a `13.0`-microsecond Copy-on-Write snapshot, replaying all 1,500 pre-collision frames along the violet trail with 100 percent CRC32 verification."*

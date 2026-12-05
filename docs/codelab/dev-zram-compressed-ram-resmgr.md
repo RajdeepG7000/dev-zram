@@ -142,7 +142,7 @@ Each full-page 4 KiB write runs compression **outside** the stripe mutex before 
 3. **Raw Fallback (`ZRAM_PAGE_RAW`):** Already-compressed media (PNG/JPEG, H.264) or high-entropy streams (`>= 4032` bytes) claim a `4096 B` slab slot with zero header expansion.
 4. **CoW-Safe Idle `libzstd` Compaction (`ZRAM_PAGE_ZSTD`):** Under `--bg-zstd`, a Priority-8 background thread uses pre-allocated `ZSTD_CCtx` / `ZSTD_DCtx` contexts (`<zstd/zstd.h>`, level 3) with the stripe lock dropped, skipping `ZRAM_SLOT_BLOB_SHARED` slots so background compaction never breaks Copy-on-Write sharing with `/dev/zram0.snap`.
 
-*(Note on `16` vs `64` stripes: On QNX 8.0, `PTHREAD_PRIO_INHERIT` mutexes trap into `procnto` via `SyncMutexLock`. Using `16` stripes stays `4x` our 4-thread pool while cutting device-wide CoW snapshot kernel traps `4x` down to `1–5 us`.)*
+*(Note on `16` vs `64` stripes: On QNX 8.0, `PTHREAD_PRIO_INHERIT` mutexes trap into `procnto` via `SyncMutexLock`. Using `16` stripes stays `4x` our 4-thread pool while cutting device-wide CoW snapshot kernel traps `4x` down to `1–13 us`.)*
 
 > aside positive
 > **Scope of caller-priority awareness:** On direct writes to `/dev/zram0`, `zram_io_write` reads `ctp->info.priority` (`>= --rt-prio-cutoff`, default `15`) to count real-time fast-path writes (`rt_fastpath_writes`). Writes routed through a mounted filesystem (`/mnt/zram`) arrive from `devb-loopback` / `io-blk.so` worker threads and carry the block driver's priority rather than the original caller's priority.
@@ -353,8 +353,8 @@ Duration: 2:00
 `src/qnx_arm_rt_ctrl.c` and `demos/physical_ai_arm/` demonstrate how a hard real-time loop stays isolated on Core 1 while streaming simulated 6-DOF robot episodes into `dev-zram` on Core 0:
 
 - **Thread 1 (Network Bridge, `SCHED_OTHER` Priority 10, Core 0):** Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (`100 Hz`).
-- **Thread 2 (Wired QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`, `--rt-core 1`):** Wires memory with `mlockall(MCL_CURRENT | MCL_FUTURE)` + stack/buffer prefaulting, performs **zero socket, file, or `snprintf` I/O**, and pushes 256-byte binary headers into a lock-free SPSC ring (`p50=34.78 us`, `p99=343.81 us`, `max=1,319.57 us`, `0` missed deadlines; A/B isolation `p99` delta `+8.90 us` under `162,816` Core-0 writes + `20,096` reads, measured on QNX 8.0 QEMU + KVM).
-- **Thread 3 (Recorder, `SCHED_FIFO` Priority 16, Core 0):** Formats the 4 KiB CRC32 frames, writes directly to `/dev/zram0` (`2,994/2,994` `rt_fastpath_writes`), and triggers `DCMD_ZRAM_SNAPSHOT` (`5.0 us`) on collision so `1,500` pre-collision frames replay byte-exact from `/dev/zram0.snap`.
+- **Thread 2 (Wired QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`, `--rt-core 1`):** Wires memory with `mlockall(MCL_CURRENT | MCL_FUTURE)` + stack/buffer prefaulting, performs **zero socket, file, or `snprintf` I/O**, and pushes 256-byte binary headers into a lock-free SPSC ring (`2,995` frames @ `500 Hz`, `p50=53.47 us`, `p99=295.54 us`, `max=1,034.33 us < 2,000 us`, `0` missed deadlines, `0` SPSC drops, `0.37 us` QNX-internal halt on grounded linear-rail safety bumper pylon contact at `t=3.99 s` / `61.40 N·m`; A/B isolation `p99` delta `+8.90 us` under `162,816` Core-0 writes + `20,096` reads, measured on QNX 8.0 QEMU + KVM).
+- **Thread 3 (Recorder, `SCHED_FIFO` Priority 16, Core 0):** Formats the 4 KiB CRC32 frames, writes directly to `/dev/zram0` (`2,995/2,995` `rt_fastpath_writes`, `8,388,608 B -> 1,992,288 B` = `4.21x`, `0 B` flash), and triggers `DCMD_ZRAM_SNAPSHOT` (`13.0 us`, `947` CoW faults) on collision so `1,500` pre-collision frames replay byte-exact from `/dev/zram0.snap` (captured in `examples/real_qnx8_qemu/arm_demo_backup.mp4`: `1280x720 @ 30 FPS`, `9.50 s`, `285` frames, `0.98 MiB`).
 
 ```bash
 ./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify

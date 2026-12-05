@@ -30,7 +30,7 @@ We found no existing compressed RAM block device for QNX. Three documented indus
 | **`/dev/shmem`** | Yes (flat objects) | **No (`1:1` raw)** | None per directory | Uncompressed flat memory objects; lacks per-mount physical RAM caps, `fs-qnx6` semantics, or CoW snapshots |
 | **`fs-qcfs` / `fs-squash` / `devb-cnd`** | **No (Read-Only)** | Yes | Static image | Strictly **read-only** boot/asset filesystems — cannot absorb runtime `slog2` logs, `.kev` captures, or flight-recorder rings |
 | **Soldered eMMC / NVMe / QSPI** | Yes (`fs-qnx6`) | No | Partition size | Consumes finite flash P/E endurance under high-rate logging and incurs millisecond write-amplification spikes |
-| **`dev-zram` (This Project)** | **Yes (`fs-qnx6` + POSIX)** | **Yes (`liblz4` + `libzstd` + Zero Dedup)** | **Hard `--mem-limit` (`ENOSPC`)** | Startup-allocated 12-class `mmap` slab (`runtime_malloc_calls = 0`), `1–5 us` CoW snapshots (`/dev/zram0.snap`), and **`0` flash wear** |
+| **`dev-zram` (This Project)** | **Yes (`fs-qnx6` + POSIX)** | **Yes (`liblz4` + `libzstd` + Zero Dedup)** | **Hard `--mem-limit` (`ENOSPC`)** | Startup-allocated 12-class `mmap` slab (`runtime_malloc_calls = 0`), `1–13 us` CoW snapshots (`/dev/zram0.snap`), and **`0` flash wear** |
 
 ---
 
@@ -52,7 +52,7 @@ We found no existing compressed RAM block device for QNX. Three documented indus
 ```mermaid
 flowchart TB
     subgraph Core1["Core 1: Wired Hard-RT Domain (--rt-core 1, mlockall)"]
-        RT["Thread 2: 500 Hz SCHED_FIFO Prio-25 Loop<br/>ClockPeriod(250 us) · TIMER_ABSTIME · Zero I/O &amp; Zero snprintf<br/>0.18 us QNX-Internal Detect->Halt · 256 B Lock-Free SPSC Push"]
+        RT["Thread 2: 500 Hz SCHED_FIFO Prio-25 Loop<br/>ClockPeriod(250 us) · TIMER_ABSTIME · Zero I/O &amp; Zero snprintf<br/>0.37 us QNX-Internal Detect->Halt · 256 B Lock-Free SPSC Push"]
     end
 
     subgraph Core0["Core 0: Housekeeping, Filesystem &amp; Sandboxed Storage (--runmask 0x1)"]
@@ -105,11 +105,11 @@ All metrics below were **measured on QNX 8.0 QEMU + KVM** (`QNX noname 8.0.0 202
 
 | Metric | Measured Value (`QNX 8.0 QEMU + KVM`) | Architectural Scope & Verification |
 | :--- | :--- | :--- |
-| **Wired RT Loop (`Thread 2`, Core 1)** | **`500 Hz` (`2,994` frames / `6.0 s`)** | `--rt-core 1`, `mlockall=true`, `SCHED_FIFO` Prio 25, **zero socket/file/`snprintf` I/O** (`100 Hz` bridge + Prio-16 Recorder + `dev-zram --runmask 0x1` on Core 0) |
-| **Period Jitter & Deadlines** | **`0` Missed Deadlines · `0` SPSC Drops** | **`p50 = 34.78 us`**, **`p99 = 343.81 us`**, **`max = 1,319.57 us`** (`< 2,000 us` period!) |
-| **QNX-Internal Collision Halt** | **`0.18 us` (`qnx_internal_detect_to_halt_cmd`)** | Pure QNX-side time from threshold detection (`t = 4.0 s`) to active-damping halt torque publication |
-| **Zero-Copy CoW Snapshot (`Thread 3`)** | **`5.0 us` (`< 100 us`)** | `946` post-collision CoW splits; **`2,994 / 2,994` (`100%`) `rt_fastpath_writes`** (Prio 16 > cutoff 15) |
-| **Simulated Episode Storage & Replay** | **`4.18x` (`0 B` Flash Writes)** | `8,388,608 B -> 2,008,999 B`; **`1,500 / 1,500`** `.snap` frames CRC32-verified + HUD-annotated [`arm_demo_backup.mp4`](examples/real_qnx8_qemu/arm_demo_backup.mp4) (`0.49 MiB`) |
+| **Wired RT Loop (`Thread 2`, Core 1)** | **`500 Hz` (`2,995` frames / `6.0 s`)** | `--rt-core 1`, `mlockall=true`, `SCHED_FIFO` Prio 25, **zero socket/file/`snprintf` I/O** (`100 Hz` bridge + Prio-16 Recorder + `dev-zram --runmask 0x1` on Core 0) |
+| **Period Jitter & Deadlines** | **`0` Missed Deadlines · `0` SPSC Drops** | **`p50 = 53.47 us`**, **`p99 = 295.54 us`**, **`max = 1,034.33 us`** (`< 2,000 us` period!) |
+| **QNX-Internal Collision Halt** | **`0.37 us` (`qnx_internal_detect_to_halt_cmd`)** | Grounded tabletop motorized linear-rail safety bumper pylon (`t = 3.99 s`, peak `61.40 N·m`) -> active-damping halt torque |
+| **Zero-Copy CoW Snapshot (`Thread 3`)** | **`13.0 us` (`< 100 us`)** | `947` post-collision CoW splits; **`2,995 / 2,995` (`100%`) `rt_fastpath_writes`** (Prio 16 > cutoff 15) |
+| **Simulated Episode Storage & Replay** | **`4.21x` (`0 B` Flash Writes)** | `8,388,608 B -> 1,992,288 B`; **`1,500 / 1,500`** `.snap` frames CRC32-verified + keynote [`arm_demo_backup.mp4`](examples/real_qnx8_qemu/arm_demo_backup.mp4) (`1280x720 @ 30 FPS`, `9.50 s`, `285` frames, `0.98 MiB` — studio gradient scene, FK-aligned cyan waypoint arc, grounded linear-rail pylon, per-frame glassmorphism live HUD, frosted-glass transition slate, and glowing 3D violet replay trail) |
 
 ---
 
@@ -155,10 +155,10 @@ cd web && npm install && npm test && npm run dev
 | **4** | **Native Structured System Logging (`<sys/slog2.h>`, `slog2_register`, `slog2f`, `-lslog2`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`slog2_zram_excerpt.txt`](examples/real_qnx8_qemu/slog2_zram_excerpt.txt) & `real_qnx_slog2.txt` (`4.34x` LZ4 / `6.45x` Zstd) |
 | **5** | **Typed `<devctl.h>` Control Plane (`__DIOF`, `__DIOT`, `__DIOTF`, `DCMD_ZRAM_SNAPSHOT`)** | [`include/zram_protocol.h`](include/zram_protocol.h), [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) | [`hello_cow_snap_output.txt`](examples/real_qnx8_qemu/hello_cow_snap_output.txt) (`1 us` CoW snapshot) & [`zramctl_status.txt`](examples/real_qnx8_qemu/zramctl_status.txt) |
 | **6** | **Power-Safe QNX6 Mount (`devb-loopback`, `io-blk.so`, `fs-qnx6.so`, `mkqnx6fs`, `IOFUNC_PC_SYNC_IO`, `DCMD_CAM_DEVINFO`)** | [`src/dev_zram.c`](src/dev_zram.c), [`scripts/verify_qnx_qemu.sh`](scripts/verify_qnx_qemu.sh) | [`qnx6_mount_verify.txt`](examples/real_qnx8_qemu/qnx6_mount_verify.txt) (`/mnt/zram` `7.82x`, `83.71%` saved, `0 EBUSY`) |
-| **7** | **Priority-Propagating IPC (`ctp->info.priority >= --rt-prio-cutoff`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`physical_ai_episode_report.json`](examples/real_qnx8_qemu/physical_ai_episode_report.json) (`2,994/2,994` `rt_fastpath_writes`) |
-| **8** | **Real-Time Priority Inheritance (`PTHREAD_PRIO_INHERIT` 16-Stripe Mutexes)** | [`src/zram_store.c`](src/zram_store.c) | Eliminates priority inversion while keeping CoW snapshot traps to `1–5 us` |
+| **7** | **Priority-Propagating IPC (`ctp->info.priority >= --rt-prio-cutoff`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`physical_ai_episode_report.json`](examples/real_qnx8_qemu/physical_ai_episode_report.json) (`2,995/2,995` `rt_fastpath_writes`) |
+| **8** | **Real-Time Priority Inheritance (`PTHREAD_PRIO_INHERIT` 16-Stripe Mutexes)** | [`src/zram_store.c`](src/zram_store.c) | Eliminates priority inversion while keeping CoW snapshot traps to `1–13 us` |
 | **9** | **CPU Core Affinity (`ThreadCtl`, `_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT`, `_NTO_TCTL_RUNMASK`)** | [`src/dev_zram.c`](src/dev_zram.c), [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | [`rt_isolation_ab_report.json`](examples/real_qnx8_qemu/rt_isolation_ab_report.json) (`+8.90 us` `p99` delta under `182k+` Core-0 ops) |
-| **10** | **Wired Deterministic RT Loop (`mlockall`, `SCHED_FIFO`, `ClockPeriod(250 us)`, `TIMER_ABSTIME`)** | [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | `500 Hz` (`p50=34.78 us`, `0` deadline misses, `0.18 us` QNX-internal halt) |
+| **10** | **Wired Deterministic RT Loop (`mlockall`, `SCHED_FIFO`, `ClockPeriod(250 us)`, `TIMER_ABSTIME`)** | [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | `500 Hz` (`p50=53.47 us`, `p99=295.54 us`, `0` misses, `0.37 us` QNX-internal halt) |
 | **11** | **Sub-Microsecond Hardware Cycle Timing (`ClockCycles()`, `SYSPAGE_ENTRY(qtime)->cycles_per_sec`)** | [`src/zram_store.c`](src/zram_store.c), [`src/zram_bench.c`](src/zram_bench.c) | [`zram_bench_report.json`](examples/real_qnx8_qemu/zram_bench_report.json) (`p50=3.08–25.70 us` W, `3.57–7.70 us` R) |
 | **12** | **Instrumented Microkernel Tracing (`TraceEvent`, `tracelogger`, `traceprinter`)** | [`src/dev_zram.c`](src/dev_zram.c), [`scripts/verify_qnx_qemu.sh`](scripts/verify_qnx_qemu.sh) | [`qnx8_kernel_trace_excerpt.txt`](examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt) (`pid 1228823` `USREVENT:101` + `MSG_REPLYV`) |
 | **13** | **QNX Crash Core Capture (`dumper`) & Target ELF Binaries (`procnto-smp-instr`, `libc.so.6`)** | [`scripts/bench_real_data.sh`](scripts/bench_real_data.sh) | [`real_data_report.json`](examples/real_qnx8_qemu/real_data_report.json) (`qnx8_process_dump.core`: `2.07x` LZ4 / `2.68x` Zstd) |

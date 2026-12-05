@@ -656,7 +656,7 @@ static bool is_mounted_record_dir(const char *record_file)
     return (st_dir.st_dev != st_root.st_dev);
 }
 
-/* Smooth 6-DOF figure-8 / pick-and-place reference trajectory (T = 4.0 s) */
+/* Smooth 6-DOF pick-and-place arc aligned to MuJoCo workspace pads & guide beads (T = 4.0 s) */
 static void compute_reference(double t_s, double q_ref[ARM_NUM_JOINTS],
                               double dq_ref[ARM_NUM_JOINTS])
 {
@@ -666,19 +666,19 @@ static void compute_reference(double t_s, double q_ref[ARM_NUM_JOINTS],
     const double s2 = sin(2.0 * omega * t_s);
     const double c2 = cos(2.0 * omega * t_s);
 
-    q_ref[0] =  0.65 * s1;
-    q_ref[1] =  0.28 + 0.22 * s2;
-    q_ref[2] =  0.32 - 0.20 * c2;
-    q_ref[3] =  0.45 * s1;
-    q_ref[4] = -0.45 - 0.15 * s2;
-    q_ref[5] =  0.50 * c1;
+    q_ref[0] =  0.72 * s1;
+    q_ref[1] =  0.36 - 0.12 * c2;
+    q_ref[2] =  0.36 - 0.14 * c2;
+    q_ref[3] =  0.08 * s1;
+    q_ref[4] =  0.62 - (q_ref[1] + q_ref[2]);
+    q_ref[5] = -0.14 * s1;
 
-    dq_ref[0] =  0.65 * omega * c1;
-    dq_ref[1] =  0.44 * omega * c2;
-    dq_ref[2] =  0.40 * omega * s2;
-    dq_ref[3] =  0.45 * omega * c1;
-    dq_ref[4] = -0.30 * omega * c2;
-    dq_ref[5] = -0.50 * omega * s1;
+    dq_ref[0] =  0.72 * omega * c1;
+    dq_ref[1] =  0.24 * omega * s2;
+    dq_ref[2] =  0.28 * omega * s2;
+    dq_ref[3] =  0.08 * omega * c1;
+    dq_ref[4] = -(dq_ref[1] + dq_ref[2]);
+    dq_ref[5] = -0.14 * omega * c1;
 }
 
 static void compute_gravity_comp(const double q[ARM_NUM_JOINTS],
@@ -691,9 +691,9 @@ static void compute_gravity_comp(const double q[ARM_NUM_JOINTS],
     tau_g[0] = 0.0;
     tau_g[3] = 0.0;
     tau_g[5] = 0.0;
-    tau_g[4] = -0.24 * cos(q235);
-    tau_g[2] = -5.15 * cos(q23) + tau_g[4];
-    tau_g[1] = -11.40 * sin(q2) + tau_g[2];
+    tau_g[4] = -0.5008 * cos(q235);
+    tau_g[2] = -6.3890 * cos(q23) + tau_g[4];
+    tau_g[1] = -12.0735 * sin(q2) + tau_g[2];
 }
 
 static void compute_control_torque(const double q[ARM_NUM_JOINTS],
@@ -704,10 +704,11 @@ static void compute_control_torque(const double q[ARM_NUM_JOINTS],
                                    bool halted,
                                    double tau_out[ARM_NUM_JOINTS])
 {
-    static const double kp[ARM_NUM_JOINTS]      = { 95.0, 125.0, 90.0, 35.0, 30.0, 20.0 };
-    static const double kd[ARM_NUM_JOINTS]      = { 12.0,  16.0, 11.0,  4.5,  4.0,  2.5 };
-    static const double kp_halt[ARM_NUM_JOINTS] = { 24.0,  32.0, 22.0,  9.0,  7.5,  5.5 };
-    static const double kd_halt[ARM_NUM_JOINTS] = { 14.0,  18.0, 13.0,  5.0,  4.2,  2.8 };
+    static const double kp[ARM_NUM_JOINTS]      = { 75.0,  95.0, 68.0, 22.0, 20.0, 14.0 };
+    static const double kd[ARM_NUM_JOINTS]      = {  8.0,  10.5,  7.5,  2.5,  2.2,  1.6 };
+    static const double kv_ff[ARM_NUM_JOINTS]   = {  2.4,   2.8,  2.0,  0.9,  0.8,  0.6 };
+    static const double kp_halt[ARM_NUM_JOINTS] = { 18.0,  24.0, 16.0,  6.0,  5.5,  4.0 };
+    static const double kd_halt[ARM_NUM_JOINTS] = { 12.0,  15.0, 11.0,  3.5,  3.0,  2.2 };
     static const double q_lim[ARM_NUM_JOINTS]   = {  2.80,  1.78,  2.20, 2.90, 1.95, 2.95 };
     static const double tau_max[ARM_NUM_JOINTS] = { 85.0,  85.0, 65.0, 35.0, 30.0, 25.0 };
 
@@ -721,7 +722,7 @@ static void compute_control_torque(const double q[ARM_NUM_JOINTS],
         } else {
             double err = q_ref[i] - q[i];
             double derr = dq_ref[i] - dq[i];
-            u = tau_g[i] + kp[i] * err + kd[i] * derr;
+            u = tau_g[i] + kv_ff[i] * dq_ref[i] + kp[i] * err + kd[i] * derr;
         }
 
         double margin = q_lim[i] - 0.15;
