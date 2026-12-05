@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0.0",
+  "note": "All public dataset slices were license-verified programmatically via Hugging Face / GitHub APIs and cached locally in gitignored datasets_cache/.",
+  "datasets": [
+    {
+      "id": "lerobot_so100_arm_telemetry",
+      "prepared_file": "lerobot_so100_arm_telemetry.bin",
+      "category": "robotics_telemetry",
+      "dataset_name": "LeRobot SO-100 6-DOF Pick-and-Place (lerobot/svla_so100_pickplace)",
+      "source_url": "https://huggingface.co/datasets/lerobot/svla_so100_pickplace/resolve/main/data/chunk-000/file-000.parquet",
+      "license_verification_url": "https://huggingface.co/api/datasets/lerobot/svla_so100_pickplace",
+      "license": "Apache-2.0",
+      "raw_download_bytes": 476455,
+      "prepared_bytes": 1413432,
+      "records_count": 19631,
+      "format_note": "Unpacked from Parquet container into raw 72-byte IEEE-754 float32/int64 6-DOF joint state + action C structs as held in controller RAM.",
+      "sha256": "488337d15954d7080ff096012d60063ddd5f10800bf2a387d9a8d16fec88281e"
+    },
+    {
+      "id": "comma2k19_highway_can_frames",
+      "prepared_file": "comma2k19_highway_can_frames.bin",
+      "category": "automotive_can",
+      "dataset_name": "comma2k19 Real Highway Raw CAN Bus Capture (Segment b0c9d2329ad1606b/40)",
+      "source_url": "https://raw.githubusercontent.com/commaai/comma2k19/master/Example_1/b0c9d2329ad1606b%7C2018-08-02--08-34-47/40/processed_log/CAN/raw_can/",
+      "license_verification_url": "https://api.github.com/repos/commaai/comma2k19",
+      "license": "MIT",
+      "raw_download_bytes": 4335488,
+      "prepared_bytes": 2097144,
+      "records_count": 87381,
+      "format_note": "87,381 real highway CAN frames packed into 24-byte QNX dev-can / SocketCAN structs (float64 timestamp, uint32 arbitration ID, uint16 bus, uint16 DLC, 8-byte payload).",
+      "sha256": "f151280ea60dd88f759c7cfced5ebb93a7a7417839a2844bdaf42ce389aff213"
+    },
+    {
+      "id": "opendbc_ford_pt_can_dbc",
+      "prepared_file": "opendbc_ford_pt_can.dbc",
+      "category": "automotive_can",
+      "dataset_name": "comma.ai OpenDBC Ford/Lincoln Powertrain CAN Database",
+      "source_url": "https://raw.githubusercontent.com/commaai/opendbc/master/opendbc/dbc/ford_lincoln_base_pt.dbc",
+      "license_verification_url": "https://api.github.com/repos/commaai/opendbc",
+      "license": "MIT",
+      "raw_download_bytes": 807422,
+      "prepared_bytes": 807422,
+      "records_count": 331,
+      "format_note": "Unmodified production automotive CAN DBC signal matrix.",
+      "sha256": "536fe325ad4be0eeb9b1704c3663bb6518290185967eb738cf2a3b20f02804eb"
+    },
+    {
+      "id": "comma2k19_road_camera_control_png",
+      "prepared_file": "comma2k19_road_camera_control.png",
+      "category": "control_media",
+      "dataset_name": "comma2k19 Dashcam Road Frame (Already-Compressed PNG Control)",
+      "source_url": "https://raw.githubusercontent.com/commaai/comma2k19/master/Example_1/b0c9d2329ad1606b%7C2018-08-02--08-34-47/40/preview.png",
+      "license_verification_url": "https://api.github.com/repos/commaai/comma2k19",
+      "license": "MIT",
+      "raw_download_bytes": 496734,
+      "prepared_bytes": 496734,
+      "records_count": 1,
+      "format_note": "Already-compressed PNG road camera frame included as negative/control benchmark proving ~1.00x on compressed camera media.",
+      "sha256": "88a6f0e4d1ebfd4ad98f99287a3026187bf95b487356817b1fe541851bb69970"
+    },
+    {
+      "id": "comma2k19_road_camera_control_jpg",
+      "prepared_file": "camera_sensor_control.jpg",
+      "category": "control_media",
+      "dataset_name": "comma2k19 Dashcam Road Frame (JPEG q=2 Transcode Control)",
+      "source_url": "https://raw.githubusercontent.com/commaai/comma2k19/master/Example_1/b0c9d2329ad1606b%7C2018-08-02--08-34-47/40/preview.png",
+      "license_verification_url": "https://api.github.com/repos/commaai/comma2k19",
+      "license": "MIT",
+      "raw_download_bytes": 496734,
+      "prepared_bytes": 84690,
+      "records_count": 1,
+      "format_note": "JPEG-encoded road camera frame derived from comma2k19 preview.png via ffmpeg (-q:v 2) to demonstrate ~1.00x raw fallback on JPEG/video streams.",
+      "sha256": "19ac85998654171469180842c1afafe4fc827ba8cad48a65149a1515b6b1a22d"
+    }
+  ]
+}

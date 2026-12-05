@@ -57,8 +57,8 @@ PID_FILE="${QEMU_VM_DIR}/output/qemu.pid"
 NEED_START=1
 if [ -f "${PID_FILE}" ]; then
   EXISTING_PID="$(cat "${PID_FILE}")"
-  if kill -0 "${EXISTING_PID}" 2>/dev/null; then
-    CMDLINE="$(tr '\0' ' ' < "/proc/${EXISTING_PID}/cmdline" 2>/dev/null || true)"
+  CMDLINE=""; [ -r "/proc/${EXISTING_PID}/cmdline" ] && CMDLINE="$(tr '\0' ' ' < "/proc/${EXISTING_PID}/cmdline" 2>/dev/null || true)"
+  if kill -0 "${EXISTING_PID}" 2>/dev/null && echo "${CMDLINE}" | grep -q "qemu-system"; then
     if echo "${CMDLINE}" | grep -q "hostfwd=tcp:${TARGET_HOST}:${ARM_CTRL_PORT}-:5555" && \
        echo "${CMDLINE}" | grep -q "hostfwd=tcp:${TARGET_HOST}:${TELEM_PORT}-:8787"; then
       echo "QNX 8.0 QEMU VM already running with required port forwards (PID ${EXISTING_PID})."
@@ -91,6 +91,7 @@ if [ "${NEED_START}" -eq 1 ]; then
     qemu-system-x86_64 \
       -smp 2 "${KVM_ARGS[@]}" -m 1G \
       -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
+      -snapshot \
       -netdev "${NETDEV_SPEC}" \
       -device virtio-net-pci,netdev=net0 \
       -object rng-random,filename=/dev/urandom,id=rng0 \

@@ -59,7 +59,7 @@ mkdir -p "${OUT_DIR}"
 
 echo "=== Preparing QNX 8.0 target, staging SDP 8.0 libs/tools, and deploying binaries ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; umount -f /mnt/zram >/dev/null 2>&1 || true; slay -f devb-loopback >/dev/null 2>&1 || true; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; slay -f tracelogger >/dev/null 2>&1 || true; mkdir -p /tmp/qnx_stage/bin /tmp/qnx_stage/lib; rm -f /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/dev-zram.log /tmp/zram_bench_report.json /tmp/zram_bench_trace.json /dev/shmem/zram_trace.kev"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; umount -f /mnt/zram >/dev/null 2>&1 || true; slay -f devb-loopback >/dev/null 2>&1 || true; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; slay -f tracelogger >/dev/null 2>&1 || true; chmod -R u+w /tmp/qnx_stage 2>/dev/null || true; rm -rf /tmp/qnx_stage; mkdir -p /tmp/qnx_stage/bin /tmp/qnx_stage/lib; rm -f /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/dev-zram.log /tmp/zram_bench_report.json /tmp/zram_bench_trace.json /dev/shmem/zram_trace.kev"
 
 # Stage missing userland utilities & shared libraries from $QNX_TARGET/x86_64
 STAGE_BINS=()
@@ -75,6 +75,7 @@ fi
 STAGE_LIBS=()
 for cand in \
   "${QNX_X86_SYSROOT}/usr/lib/libzstd.so.1" \
+  "${QNX_X86_SYSROOT}/usr/lib/liblz4.so.1" \
   "${QNX_X86_SYSROOT}/lib/dll/io-blk.so" \
   "${QNX_X86_SYSROOT}/lib/dll/fs-qnx6.so" \
   "${QNX_X86_SYSROOT}/lib/dll/cam-disk.so"; do
@@ -93,7 +94,7 @@ fi
 scp "${SCP_OPTS[@]}" "${DEPLOY_BINS[@]}" "${TARGET_USER}@${TARGET_HOST}:/tmp/"
 
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "chmod +x /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/qnx_stage/bin/* 2>/dev/null || true; [ -f /tmp/qnx-arm-rt-ctrl ] && chmod +x /tmp/qnx-arm-rt-ctrl || true; ln -sf libzstd.so.1 /tmp/qnx_stage/lib/libzstd.so"
+  "chmod +x /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/qnx_stage/bin/* 2>/dev/null || true; [ -f /tmp/qnx-arm-rt-ctrl ] && chmod +x /tmp/qnx-arm-rt-ctrl || true; ln -sf libzstd.so.1 /tmp/qnx_stage/lib/libzstd.so; [ -f /tmp/qnx_stage/lib/liblz4.so.1 ] && ln -sf liblz4.so.1 /tmp/qnx_stage/lib/liblz4.so || true"
 
 echo "=== Starting /tmp/dev-zram v2 (--size 32M --mem-limit 16M --threads 4 --bg-zstd --rt-prio-cutoff 15 --trace) ==="
 ssh "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" sh -s <<'REMOTE_START'
@@ -464,7 +465,7 @@ PY_VERIFY
 
 echo "=== Cleaning up temporary daemon & trace files on QNX 8.0 guest ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f dev-zram >/dev/null 2>&1 || true; rm -f /dev/shmem/zram_trace.kev /tmp/zram_bench_trace.json"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f dev-zram >/dev/null 2>&1 || true; sleep 1; rm -f /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/qnx-arm-rt-ctrl /dev/shmem/zram_trace.kev /tmp/zram_bench_trace.json"
 
 echo "=== Live QNX 8.0 QEMU v2 verification succeeded! Artifacts saved in ${OUT_DIR} ==="
 ls -lh "${OUT_DIR}"

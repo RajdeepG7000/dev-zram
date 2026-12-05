@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0.0",
+  "environment_label": "Measured on QNX 8.0 QEMU + KVM",
   "target": {
     "sysname": "QNX",
     "release": "8.0.0",
@@ -12,23 +13,23 @@
     "disksize_bytes": 33554432,
     "mem_limit_bytes": 16777216,
     "orig_data_bytes": 5144576,
-    "compr_data_bytes": 1142033,
-    "mem_used_total": 1173248,
-    "compression_ratio": 4.5,
-    "ram_saved_pct": 77.19,
+    "compr_data_bytes": 1118242,
+    "mem_used_total": 1199472,
+    "compression_ratio": 4.6,
+    "ram_saved_pct": 76.68,
     "pages_total": 8192,
     "pages_used": 1256,
     "pages_zero": 232,
-    "pages_compressed": 48,
-    "pages_zstd": 896,
+    "pages_compressed": 0,
+    "pages_zstd": 944,
     "pages_raw": 80,
     "read_ops": 1280,
     "write_ops": 1344,
     "rt_fastpath_writes": 48,
     "std_writes": 1296,
-    "bg_compactions": 944,
+    "bg_compactions": 992,
     "snapshot_active": true,
-    "snapshot_latency_us": 34,
+    "snapshot_latency_us": 8,
     "snapshot_cow_faults": 16,
     "snapshot_verified": true,
     "integrity_checks_passed": true,
@@ -37,86 +38,86 @@
   "profiles": [
     {
       "name": "zero_bss",
-      "label": "Zero-Initialized BSS & Shared Memory",
+      "label": "Synthetic Zero-Initialized BSS",
       "input_bytes": 1048576,
       "stored_bytes": 0,
       "ratio": 4096.0,
-      "write_mbps": 60.34,
-      "read_mbps": 49.66,
-      "p50_write_us": 28.11,
-      "p99_write_us": 489.55,
-      "p50_read_us": 30.55,
-      "p99_read_us": 540.76,
+      "write_mbps": 63.39,
+      "read_mbps": 66.94,
+      "p50_write_us": 51.55,
+      "p99_write_us": 169.56,
+      "p50_read_us": 39.99,
+      "p99_read_us": 169.14,
       "verified": true
     },
     {
       "name": "can_telemetry",
-      "label": "Automotive CAN-FD Sensor Telemetry",
+      "label": "Synthetic CAN-FD Sensor Frames",
       "input_bytes": 1048576,
-      "stored_bytes": 383713,
-      "ratio": 2.73,
-      "write_mbps": 43.26,
-      "read_mbps": 54.17,
-      "p50_write_us": 39.47,
-      "p99_write_us": 563.38,
-      "p50_read_us": 28.62,
-      "p99_read_us": 487.84,
+      "stored_bytes": 383330,
+      "ratio": 2.74,
+      "write_mbps": 79.31,
+      "read_mbps": 72.53,
+      "p50_write_us": 31.97,
+      "p99_write_us": 175.79,
+      "p50_read_us": 37.77,
+      "p99_read_us": 196.56,
       "verified": true
     },
     {
       "name": "qnx_slog2",
-      "label": "QNX slog2 Structured System Logs",
+      "label": "Synthetic slog2 Log Template",
       "input_bytes": 1048576,
-      "stored_bytes": 207935,
-      "ratio": 5.04,
-      "write_mbps": 42.48,
-      "read_mbps": 56.92,
-      "p50_write_us": 70.42,
-      "p99_write_us": 545.91,
-      "p50_read_us": 28.34,
-      "p99_read_us": 582.27,
+      "stored_bytes": 208281,
+      "ratio": 5.03,
+      "write_mbps": 83.65,
+      "read_mbps": 71.68,
+      "p50_write_us": 30.35,
+      "p99_write_us": 154.93,
+      "p50_read_us": 36.58,
+      "p99_read_us": 150.61,
       "verified": true
     },
     {
       "name": "elf_binary",
-      "label": "Embedded ELF64 Code & RODATA",
+      "label": "Synthetic ELF64 Code & RODATA",
       "input_bytes": 1048576,
-      "stored_bytes": 502652,
+      "stored_bytes": 501909,
       "ratio": 2.09,
-      "write_mbps": 39.79,
-      "read_mbps": 41.07,
-      "p50_write_us": 87.8,
-      "p99_write_us": 439.21,
-      "p50_read_us": 85.13,
-      "p99_read_us": 500.46,
+      "write_mbps": 62.49,
+      "read_mbps": 91.59,
+      "p50_write_us": 70.32,
+      "p99_write_us": 177.26,
+      "p50_read_us": 28.08,
+      "p99_read_us": 153.62,
       "verified": true
     },
     {
       "name": "random_entropy",
-      "label": "High-Entropy Encrypted / RNG Stream",
+      "label": "Synthetic High-Entropy RNG Stream",
       "input_bytes": 1048576,
       "stored_bytes": 1048576,
       "ratio": 1.0,
-      "write_mbps": 65.33,
-      "read_mbps": 55.29,
-      "p50_write_us": 28.27,
-      "p99_write_us": 430.49,
-      "p50_read_us": 32.1,
-      "p99_read_us": 412.75,
+      "write_mbps": 78.75,
+      "read_mbps": 66.95,
+      "p50_write_us": 34.57,
+      "p99_write_us": 194.55,
+      "p50_read_us": 51.0,
+      "p99_read_us": 177.17,
       "verified": true
     },
     {
       "name": "robot_episode",
-      "label": "Physical AI 500Hz Episode",
+      "label": "Synthetic 500Hz Episode Stress",
       "input_bytes": 1048576,
-      "stored_bytes": 400774,
+      "stored_bytes": 400166,
       "ratio": 2.62,
-      "write_mbps": 41.72,
-      "read_mbps": 45.98,
-      "p50_write_us": 85.55,
-      "p99_write_us": 429.16,
-      "p50_read_us": 47.64,
-      "p99_read_us": 449.7,
+      "write_mbps": 60.87,
+      "read_mbps": 72.38,
+      "p50_write_us": 55.35,
+      "p99_write_us": 216.24,
+      "p50_read_us": 35.4,
+      "p99_read_us": 209.5,
       "verified": true
     }
   ],
@@ -323,243 +324,243 @@
     },
     {
       "page_index": 40,
-      "state": "compressed",
-      "compressed_bytes": 1585
+      "state": "zstd",
+      "compressed_bytes": 1115
     },
     {
       "page_index": 41,
-      "state": "compressed",
-      "compressed_bytes": 1689
+      "state": "zstd",
+      "compressed_bytes": 1112
     },
     {
       "page_index": 42,
-      "state": "compressed",
-      "compressed_bytes": 1599
+      "state": "zstd",
+      "compressed_bytes": 1126
     },
     {
       "page_index": 43,
-      "state": "compressed",
-      "compressed_bytes": 1691
+      "state": "zstd",
+      "compressed_bytes": 1104
     },
     {
       "page_index": 44,
-      "state": "compressed",
-      "compressed_bytes": 1578
+      "state": "zstd",
+      "compressed_bytes": 1127
     },
     {
       "page_index": 45,
-      "state": "compressed",
-      "compressed_bytes": 1567
+      "state": "zstd",
+      "compressed_bytes": 1095
     },
     {
       "page_index": 46,
-      "state": "compressed",
-      "compressed_bytes": 1627
+      "state": "zstd",
+      "compressed_bytes": 1108
     },
     {
       "page_index": 47,
-      "state": "compressed",
-      "compressed_bytes": 1547
+      "state": "zstd",
+      "compressed_bytes": 1096
     },
     {
       "page_index": 48,
-      "state": "compressed",
-      "compressed_bytes": 1561
+      "state": "zstd",
+      "compressed_bytes": 1073
     },
     {
       "page_index": 49,
-      "state": "compressed",
-      "compressed_bytes": 1471
+      "state": "zstd",
+      "compressed_bytes": 1061
     },
     {
       "page_index": 50,
-      "state": "compressed",
-      "compressed_bytes": 1556
+      "state": "zstd",
+      "compressed_bytes": 1093
     },
     {
       "page_index": 51,
-      "state": "compressed",
-      "compressed_bytes": 1624
+      "state": "zstd",
+      "compressed_bytes": 1091
     },
     {
       "page_index": 52,
-      "state": "compressed",
-      "compressed_bytes": 1570
+      "state": "zstd",
+      "compressed_bytes": 1097
     },
     {
       "page_index": 53,
-      "state": "compressed",
-      "compressed_bytes": 1577
+      "state": "zstd",
+      "compressed_bytes": 1103
     },
     {
       "page_index": 54,
-      "state": "compressed",
-      "compressed_bytes": 1612
+      "state": "zstd",
+      "compressed_bytes": 1135
     },
     {
       "page_index": 55,
-      "state": "compressed",
-      "compressed_bytes": 1600
+      "state": "zstd",
+      "compressed_bytes": 1112
     },
     {
       "page_index": 56,
-      "state": "compressed",
-      "compressed_bytes": 1496
+      "state": "zstd",
+      "compressed_bytes": 993
     },
     {
       "page_index": 57,
-      "state": "compressed",
-      "compressed_bytes": 1498
+      "state": "zstd",
+      "compressed_bytes": 1002
     },
     {
       "page_index": 58,
-      "state": "compressed",
-      "compressed_bytes": 1496
+      "state": "zstd",
+      "compressed_bytes": 1006
     },
     {
       "page_index": 59,
-      "state": "compressed",
-      "compressed_bytes": 1500
+      "state": "zstd",
+      "compressed_bytes": 996
     },
     {
       "page_index": 60,
-      "state": "compressed",
-      "compressed_bytes": 1504
+      "state": "zstd",
+      "compressed_bytes": 994
     },
     {
       "page_index": 61,
-      "state": "compressed",
-      "compressed_bytes": 1499
+      "state": "zstd",
+      "compressed_bytes": 999
     },
     {
       "page_index": 62,
-      "state": "compressed",
-      "compressed_bytes": 1497
+      "state": "zstd",
+      "compressed_bytes": 1010
     },
     {
       "page_index": 63,
-      "state": "compressed",
-      "compressed_bytes": 1497
+      "state": "zstd",
+      "compressed_bytes": 995
     },
     {
       "page_index": 64,
-      "state": "compressed",
-      "compressed_bytes": 1521
+      "state": "zstd",
+      "compressed_bytes": 1095
     },
     {
       "page_index": 65,
-      "state": "compressed",
-      "compressed_bytes": 1624
+      "state": "zstd",
+      "compressed_bytes": 1082
     },
     {
       "page_index": 66,
-      "state": "compressed",
-      "compressed_bytes": 1567
+      "state": "zstd",
+      "compressed_bytes": 1098
     },
     {
       "page_index": 67,
-      "state": "compressed",
-      "compressed_bytes": 1646
+      "state": "zstd",
+      "compressed_bytes": 1094
     },
     {
       "page_index": 68,
-      "state": "compressed",
-      "compressed_bytes": 1591
+      "state": "zstd",
+      "compressed_bytes": 1117
     },
     {
       "page_index": 69,
-      "state": "compressed",
-      "compressed_bytes": 1603
+      "state": "zstd",
+      "compressed_bytes": 1105
     },
     {
       "page_index": 70,
-      "state": "compressed",
-      "compressed_bytes": 1684
+      "state": "zstd",
+      "compressed_bytes": 1109
     },
     {
       "page_index": 71,
-      "state": "compressed",
-      "compressed_bytes": 1604
+      "state": "zstd",
+      "compressed_bytes": 1106
     },
     {
       "page_index": 72,
-      "state": "compressed",
-      "compressed_bytes": 1646
+      "state": "zstd",
+      "compressed_bytes": 1098
     },
     {
       "page_index": 73,
-      "state": "compressed",
-      "compressed_bytes": 1542
+      "state": "zstd",
+      "compressed_bytes": 1101
     },
     {
       "page_index": 74,
-      "state": "compressed",
-      "compressed_bytes": 1596
+      "state": "zstd",
+      "compressed_bytes": 1112
     },
     {
       "page_index": 75,
-      "state": "compressed",
-      "compressed_bytes": 1663
+      "state": "zstd",
+      "compressed_bytes": 1103
     },
     {
       "page_index": 76,
-      "state": "compressed",
-      "compressed_bytes": 1574
+      "state": "zstd",
+      "compressed_bytes": 1100
     },
     {
       "page_index": 77,
-      "state": "compressed",
-      "compressed_bytes": 1669
+      "state": "zstd",
+      "compressed_bytes": 1107
     },
     {
       "page_index": 78,
-      "state": "compressed",
-      "compressed_bytes": 1624
+      "state": "zstd",
+      "compressed_bytes": 1128
     },
     {
       "page_index": 79,
-      "state": "compressed",
-      "compressed_bytes": 1595
+      "state": "zstd",
+      "compressed_bytes": 1105
     },
     {
       "page_index": 80,
-      "state": "compressed",
-      "compressed_bytes": 1684
+      "state": "zstd",
+      "compressed_bytes": 1109
     },
     {
       "page_index": 81,
-      "state": "compressed",
-      "compressed_bytes": 1568
+      "state": "zstd",
+      "compressed_bytes": 1123
     },
     {
       "page_index": 82,
-      "state": "compressed",
-      "compressed_bytes": 1496
+      "state": "zstd",
+      "compressed_bytes": 1070
     },
     {
       "page_index": 83,
-      "state": "compressed",
-      "compressed_bytes": 1475
+      "state": "zstd",
+      "compressed_bytes": 1082
     },
     {
       "page_index": 84,
-      "state": "compressed",
-      "compressed_bytes": 1564
+      "state": "zstd",
+      "compressed_bytes": 1093
     },
     {
       "page_index": 85,
-      "state": "compressed",
-      "compressed_bytes": 1670
+      "state": "zstd",
+      "compressed_bytes": 1119
     },
     {
       "page_index": 86,
-      "state": "compressed",
-      "compressed_bytes": 1607
+      "state": "zstd",
+      "compressed_bytes": 1114
     },
     {
       "page_index": 87,
-      "state": "compressed",
-      "compressed_bytes": 1664
+      "state": "zstd",
+      "compressed_bytes": 1114
     },
     {
       "page_index": 88,

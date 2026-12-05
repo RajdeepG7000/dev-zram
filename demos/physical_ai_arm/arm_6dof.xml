@@ -192,17 +192,17 @@
   </actuator>
 
   <sensor>
-    <jointpos name="pos_j1" joint="joint1_base_yaw"/>
-    <jointpos name="pos_j2" joint="joint2_shoulder_pitch"/>
-    <jointpos name="pos_j3" joint="joint3_elbow_pitch"/>
-    <jointpos name="pos_j4" joint="joint4_wrist_roll"/>
-    <jointpos name="pos_j5" joint="joint5_wrist_pitch"/>
-    <jointpos name="pos_j6" joint="joint6_wrist_yaw"/>
-    <jointvel name="vel_j1" joint="joint1_base_yaw"/>
-    <jointvel name="vel_j2" joint="joint2_shoulder_pitch"/>
-    <jointvel name="vel_j3" joint="joint3_elbow_pitch"/>
-    <jointvel name="vel_j4" joint="joint4_wrist_roll"/>
-    <jointvel name="vel_j5" joint="joint5_wrist_pitch"/>
-    <jointvel name="vel_j6" joint="joint6_wrist_yaw"/>
+    <jointpos name="pos_j1" joint="joint1_base_yaw" noise="0.0012"/>
+    <jointpos name="pos_j2" joint="joint2_shoulder_pitch" noise="0.0012"/>
+    <jointpos name="pos_j3" joint="joint3_elbow_pitch" noise="0.0012"/>
+    <jointpos name="pos_j4" joint="joint4_wrist_roll" noise="0.0015"/>
+    <jointpos name="pos_j5" joint="joint5_wrist_pitch" noise="0.0015"/>
+    <jointpos name="pos_j6" joint="joint6_wrist_yaw" noise="0.0015"/>
+    <jointvel name="vel_j1" joint="joint1_base_yaw" noise="0.0080"/>
+    <jointvel name="vel_j2" joint="joint2_shoulder_pitch" noise="0.0080"/>
+    <jointvel name="vel_j3" joint="joint3_elbow_pitch" noise="0.0080"/>
+    <jointvel name="vel_j4" joint="joint4_wrist_roll" noise="0.0100"/>
+    <jointvel name="vel_j5" joint="joint5_wrist_pitch" noise="0.0100"/>
+    <jointvel name="vel_j6" joint="joint6_wrist_yaw" noise="0.0100"/>
   </sensor>
 </mujoco>

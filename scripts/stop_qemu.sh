@@ -10,7 +10,8 @@ if [ ! -f "${PID_FILE}" ]; then
 fi
 
 PID="$(cat "${PID_FILE}")"
-if kill -0 "${PID}" 2>/dev/null; then
+CMDLINE=""; [ -r "/proc/${PID}/cmdline" ] && CMDLINE="$(tr '\0' ' ' < "/proc/${PID}/cmdline" 2>/dev/null || true)"
+if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null && echo "${CMDLINE}" | grep -q "qemu-system"; then
   echo "Stopping QNX 8.0 QEMU VM (PID ${PID})..."
   kill "${PID}" 2>/dev/null || true
   for _ in $(seq 1 10); do
@@ -22,6 +23,8 @@ if kill -0 "${PID}" 2>/dev/null; then
   if kill -0 "${PID}" 2>/dev/null; then
     kill -9 "${PID}" 2>/dev/null || true
   fi
+else
+  echo "Removing stale PID file ${PID_FILE} (PID ${PID} is not qemu-system)."
 fi
 
 rm -f "${PID_FILE}"

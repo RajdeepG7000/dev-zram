@@ -1,5 +1,5 @@
 $ zramctl snapshot /dev/zram0
-zramctl: CoW snapshot #2 ready at /dev/zram0.snap (referenced_pages=1256, latency=62 us)
+zramctl: CoW snapshot #2 ready at /dev/zram0.snap (referenced_pages=1256, latency=19 us)
 
 $ zramctl status /dev/zram0
 Device:             /dev/zram0
@@ -7,11 +7,11 @@ Logical Disk Size:  32 MiB (33554432 B)
 Physical Mem Limit: 16 MiB (16777216 B)
 Original Data:      4.91 MiB (5144576 B)
 Compressed Data:    1.07 MiB (1118242 B)
-Total RAM Used:     1.07 MiB (1125472 B) (peak: 1.55 MiB (1623376 B))
+Total RAM Used:     1.07 MiB (1125472 B) (peak: 1.54 MiB (1618800 B))
 Compression Ratio:  4.60x (RAM saved: 78.12%)
 Pages (4 KiB):      1256 used / 8192 total (free=6936, zero=232, lz4=0, zstd=944, raw=80)
 Priority Writes:    rt_fastpath=48 std=1296 bg_zstd_compactions=992
-CoW Snapshot:       active (latency=62 us, cow_faults=0)
+CoW Snapshot:       active (latency=19 us, cow_faults=0)
 Operations:         read=1280 write=1344 discard=1 (failed_reads=0, failed_writes=0)
 
 $ zramctl status /dev/zram0 --json
@@ -23,7 +23,7 @@ $ zramctl status /dev/zram0 --json
   "orig_data_bytes": 5144576,
   "compr_data_bytes": 1118242,
   "mem_used_total": 1125472,
-  "mem_used_max": 1623376,
+  "mem_used_max": 1618800,
   "compression_ratio": 4.60,
   "ram_saved_pct": 78.12,
   "pages_total": 8192,
@@ -40,7 +40,7 @@ $ zramctl status /dev/zram0 --json
   "bg_compactions": 992,
   "discard_ops": 1,
   "snapshot_active": 1,
-  "snapshot_latency_us": 62,
+  "snapshot_latency_us": 19,
   "snapshot_cow_faults": 0,
   "failed_reads": 0,
   "failed_writes": 0

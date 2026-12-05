@@ -84,13 +84,15 @@ scp "${SCP_OPTS[@]}" \
   "${ARM_BUILD_DIR}/qnx-arm-rt-ctrl" \
   "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx-arm-rt-ctrl"
 
-# Stage libzstd.so.1 if present in QNX SDP 8.0 target tree and missing on guest
-ZSTD_SO="$HOME/qnx800/target/qnx/x86_64/usr/lib/libzstd.so.1"
-if [ -f "${ZSTD_SO}" ]; then
-  if ! ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" "[ -f /tmp/qnx_stage/lib/libzstd.so.1 ]" >/dev/null 2>&1; then
-    scp "${SCP_OPTS[@]}" "${ZSTD_SO}" "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx_stage/lib/libzstd.so.1"
+# Stage libzstd.so.1 and liblz4.so.1 if present in QNX SDP 8.0 target tree and missing on guest
+for libname in libzstd.so.1 liblz4.so.1; do
+  LIB_PATH="$HOME/qnx800/target/qnx/x86_64/usr/lib/${libname}"
+  if [ -f "${LIB_PATH}" ]; then
+    if ! ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" "[ -f /tmp/qnx_stage/lib/${libname} ]" >/dev/null 2>&1; then
+      scp "${SCP_OPTS[@]}" "${LIB_PATH}" "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx_stage/lib/${libname}"
+    fi
   fi
-fi
+done
 
 # Start dev-zram if /dev/zram0 or /dev/zram0.snap is not already active
 if ! ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" "[ -e /dev/zram0 ] && [ -e /dev/zram0.snap ]" >/dev/null 2>&1; then
