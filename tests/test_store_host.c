@@ -277,6 +277,22 @@ static void test_store_zstd_compaction_and_cow_snapshot(void)
                            rpage, ZRAM_PAGE_SIZE, NULL) == 0);
     assert(memcmp(rpage, mutated, ZRAM_PAGE_SIZE) == 0);
 
+    /* Compact mutated LZ4 pages while snapshot 1 is active, then take snapshot 2 & reset */
+    assert(zram_store_compact_zstd(st, npages, 0ULL, NULL) == 0);
+    for (uint32_t p = 0; p < npages; ++p) {
+        assert(zram_store_read_snapshot(st, (uint64_t)p * ZRAM_PAGE_SIZE,
+                                        rpage, ZRAM_PAGE_SIZE, NULL) == 0);
+        assert(memcmp(rpage, orig_img[p], ZRAM_PAGE_SIZE) == 0);
+    }
+    assert(zram_store_snapshot(st, &sinfo) == 0);
+    assert(sinfo.snapshot_generation == 2ULL);
+    assert(zram_store_read_snapshot(st, 10ULL * ZRAM_PAGE_SIZE,
+                                    rpage, ZRAM_PAGE_SIZE, NULL) == 0);
+    assert(memcmp(rpage, mutated, ZRAM_PAGE_SIZE) == 0);
+    assert(zram_store_reset(st) == 0);
+    assert(zram_store_get_stats(st, &snap_st) == 0);
+    assert(snap_st.mem_used_total == 0ULL);
+
     free(orig_img);
     zram_store_destroy(st);
 }

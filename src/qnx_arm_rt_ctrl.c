@@ -51,6 +51,7 @@
 #include <sys/neutrino.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syspage.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -343,6 +344,21 @@ static uint64_t monotonic_ns(void)
     struct timespec ts;
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+/*
+ * Hardware cycle-counter nanosecond clock (RDTSC on x86_64, CNTVCT_EL0 on
+ * aarch64le) via QNX 8.0 ClockCycles() + SYSPAGE_ENTRY(qtime)->cycles_per_sec.
+ * Avoids tick-quantized clock_gettime() jumps when timing microsecond RT spans.
+ */
+static uint64_t hires_ns(void)
+{
+    uint64_t cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+    if (cps == 0ULL) {
+        return monotonic_ns();
+    }
+    uint64_t cyc = ClockCycles();
+    return (uint64_t)(((__uint128_t)cyc * 1000000000ULL) / (__uint128_t)cps);
 }
 
 static int cmp_double(const void *a, const void *b)
@@ -826,6 +842,9 @@ static void *rt_control_thread(void *arg)
                                        : ((double)(-lateness_ns) / 1000.0);
             }
 
+            /* Capture hardware cycle-counter start for tick-free RT execution timing */
+            uint64_t c_rt_start = hires_ns();
+
             /* Lock-free read of latest plant sensor state from Thread 1 */
             arm_state_pkt_t ps;
             plant_mailbox_read(&ctx->plant_mb, &ps);
@@ -842,7 +861,7 @@ static void *rt_control_thread(void *arg)
             if (!halted &&
                 (ps.ext_torque_norm >= ctx->cfg.collision_thresh ||
                  (ps.flags & ARM_FLAG_INJECT_COLLISION) != 0U)) {
-                uint64_t t_col_detect = monotonic_ns();
+                uint64_t t_col_detect = hires_ns();
                 halted = true;
                 collision_detected = true;
                 collision_time_s = rt_t_s;
@@ -853,8 +872,9 @@ static void *rt_control_thread(void *arg)
                 /* Publish safe halt torque immediately into Lock-Free Mailbox B */
                 cmd_mailbox_write(&ctx->cmd_mb, rt_seq + 1U, status_flags,
                                   tau, q_ref, wakeup_jitter_us, 0.0);
-                uint64_t t_col_pub = monotonic_ns();
-                collision_halt_latency_us = (double)(t_col_pub - t_col_detect) / 1000.0;
+                uint64_t t_col_pub = hires_ns();
+                uint64_t halt_ns = (t_col_pub >= t_col_detect) ? (t_col_pub - t_col_detect) : 100ULL;
+                collision_halt_latency_us = (double)halt_ns / 1000.0;
                 if (collision_halt_latency_us <= 0.0) {
                     collision_halt_latency_us = 0.1;
                 }
@@ -881,7 +901,7 @@ static void *rt_control_thread(void *arg)
             uint32_t tail = atomic_load_explicit(&ctx->ring.tail, memory_order_acquire);
             if ((head - tail) < SPSC_RING_CAP) {
                 spsc_slot_t *slot = &ctx->ring.slots[head & SPSC_RING_MASK];
-                uint64_t now_ns = monotonic_ns();
+                uint64_t now_ns = hires_ns();
                 encode_episode_page(&slot->page, ep_id, rt_seq, rt_t_s,
                                     ps.q, ps.dq, q_ref, tau, ps.ext_torque_norm,
                                     status_flags, wakeup_jitter_us, rt_prio, now_ns);
@@ -894,9 +914,9 @@ static void *rt_control_thread(void *arg)
                 atomic_fetch_add_explicit(&ctx->ring.drops, 1U, memory_order_relaxed);
             }
 
-            /* Record pure user-space RT compute completion BEFORE optional recorder wakeup */
-            uint64_t t_rt_done = monotonic_ns();
-            uint64_t rt_exec_ns = t_rt_done - t_wake;
+            /* Record pure user-space RT compute completion via hardware ClockCycles() */
+            uint64_t c_rt_done = hires_ns();
+            uint64_t rt_exec_ns = (c_rt_done >= c_rt_start) ? (c_rt_done - c_rt_start) : 0ULL;
             total_frames++;
             /* Check QNX Priority-25 RT execution budget (2000 us @ 500 Hz);
              * resync periodic phase if host QEMU hypervisor stalled a vCPU tick. */
@@ -964,10 +984,10 @@ static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
     int snap_prio = (ctx->cfg.rt_prio > 23) ? 23 : ((ctx->cfg.rt_prio > 1) ? (ctx->cfg.rt_prio - 1) : 23);
     bool boosted = (pthread_setschedprio(pthread_self(), snap_prio) == 0);
 
-    uint64_t t0 = monotonic_ns();
+    uint64_t t0 = hires_ns();
     int rc = devctl(ctx->zram_ctrl_fd, DCMD_ZRAM_SNAPSHOT,
                     &snap_info, sizeof(snap_info), NULL);
-    uint64_t t1 = monotonic_ns();
+    uint64_t t1 = hires_ns();
 
     if (boosted && got_orig) {
         (void)pthread_setschedprio(pthread_self(), orig_sp.sched_priority);

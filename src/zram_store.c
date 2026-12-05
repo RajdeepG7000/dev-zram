@@ -55,8 +55,15 @@ typedef struct zram_slot {
     uint8_t      flags;           /* bit 0: cow_shared, bit 1: zstd_ineligible */
 } zram_slot_t;
 
-#define ZRAM_SLOT_COW_SHARED      0x01U
+/*
+ * ZRAM_SLOT_BLOB_SHARED: iff slots[p].blob != NULL && slots[p].blob == snap_slots[p].blob
+ *                        (sharing a single refcount=1 table ownership token).
+ * ZRAM_SLOT_SNAP_TRACKED: logical page p has not yet suffered a foreground CoW fault
+ *                         since the latest snapshot.
+ */
+#define ZRAM_SLOT_BLOB_SHARED     0x01U
 #define ZRAM_SLOT_ZSTD_INELIGIBLE 0x02U
+#define ZRAM_SLOT_SNAP_TRACKED    0x04U
 
 struct zram_store {
     uint64_t        disksize_bytes;
@@ -270,23 +277,23 @@ void zram_store_destroy(zram_store_t *store)
         return;
     }
 
-    if (store->slots != NULL) {
+    if (store->slots != NULL && store->snap_slots != NULL) {
         for (uint64_t i = 0; i < store->pages_total; ++i) {
-            zram_blob_release(store, store->slots[i].blob, true);
-            store->slots[i].blob = NULL;
-        }
-        free(store->slots);
-        store->slots = NULL;
-    }
-
-    if (store->snap_slots != NULL) {
-        for (uint64_t i = 0; i < store->pages_total; ++i) {
-            zram_blob_release(store, store->snap_slots[i].blob, true);
+            bool blob_shared = (store->slots[i].flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
+            if (store->slots[i].blob != NULL) {
+                zram_blob_release(store, store->slots[i].blob, true);
+                store->slots[i].blob = NULL;
+            }
+            if (store->snap_slots[i].blob != NULL && !blob_shared) {
+                zram_blob_release(store, store->snap_slots[i].blob, true);
+            }
             store->snap_slots[i].blob = NULL;
         }
-        free(store->snap_slots);
-        store->snap_slots = NULL;
     }
+    free(store->slots);
+    store->slots = NULL;
+    free(store->snap_slots);
+    store->snap_slots = NULL;
 
     for (size_t i = 0; i < ZRAM_NUM_LOCK_STRIPES; ++i) {
         pthread_mutex_destroy(&store->stripe_locks[i]);
@@ -422,10 +429,10 @@ static int zram_commit_full_page(zram_store_t *store, zram_slot_t *slot,
     zram_blob_t *old_blob = slot->blob;
     const uint8_t old_state = slot->state;
     const uint16_t old_size = slot->size;
-    const bool old_pinned_by_snap = (old_blob != NULL) &&
-        (atomic_load_explicit(&old_blob->refcount, memory_order_relaxed) > 1U);
-    const uint64_t reclaimable_foot = old_pinned_by_snap
-        ? 0ULL : zram_alloc_footprint(old_size);
+    const uint8_t old_flags = slot->flags;
+    const bool blob_shared = (old_flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
+    const uint64_t reclaimable_foot = (old_blob != NULL && !blob_shared)
+        ? zram_alloc_footprint(old_size) : 0ULL;
     const uint64_t new_foot = zram_alloc_footprint(new_size);
 
     pthread_mutex_lock(&store->acct_lock);
@@ -453,7 +460,7 @@ static int zram_commit_full_page(zram_store_t *store, zram_slot_t *slot,
     }
     pthread_mutex_unlock(&store->acct_lock);
 
-    if ((slot->flags & ZRAM_SLOT_COW_SHARED) != 0U) {
+    if ((old_flags & ZRAM_SLOT_SNAP_TRACKED) != 0U) {
         atomic_fetch_add_explicit(&store->snapshot_cow_faults, 1ULL,
                                   memory_order_relaxed);
     }
@@ -464,7 +471,10 @@ static int zram_commit_full_page(zram_store_t *store, zram_slot_t *slot,
     slot->state = new_state;
     slot->flags = 0U;
 
-    zram_blob_release(store, old_blob, false);
+    /* If blob_shared was set, snap_slots[p] inherits old_blob's sole table token */
+    if (old_blob != NULL && !blob_shared) {
+        zram_blob_release(store, old_blob, false);
+    }
     return 0;
 }
 
@@ -705,9 +715,11 @@ static void zram_free_slot_locked(zram_store_t *store, zram_slot_t *slot)
 
     const uint8_t old_state = slot->state;
     const uint16_t old_size = slot->size;
+    const uint8_t old_flags = slot->flags;
+    const bool blob_shared = (old_flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
     zram_blob_t *old_blob = slot->blob;
 
-    if ((slot->flags & ZRAM_SLOT_COW_SHARED) != 0U) {
+    if ((old_flags & ZRAM_SLOT_SNAP_TRACKED) != 0U) {
         atomic_fetch_add_explicit(&store->snapshot_cow_faults, 1ULL,
                                   memory_order_relaxed);
     }
@@ -723,7 +735,9 @@ static void zram_free_slot_locked(zram_store_t *store, zram_slot_t *slot)
     store->compr_data_bytes -= (uint64_t)old_size;
     pthread_mutex_unlock(&store->acct_lock);
 
-    zram_blob_release(store, old_blob, false);
+    if (old_blob != NULL && !blob_shared) {
+        zram_blob_release(store, old_blob, false);
+    }
 }
 
 int zram_store_discard(zram_store_t *store, uint64_t offset, uint64_t length)
@@ -811,17 +825,23 @@ int zram_store_snapshot(zram_store_t *store, zram_snap_info_t *out_info)
     for (uint32_t p = 0U; p < scan_limit; ++p) {
         zram_blob_t *prev_snap_blob = store->snap_slots[p].blob;
         zram_slot_t cur = store->slots[p];
-        if (cur.blob != NULL) {
-            zram_blob_retain(cur.blob);
-        }
-        if (cur.state != ZRAM_PAGE_FREE) {
-            store->slots[p].flags |= ZRAM_SLOT_COW_SHARED;
-            pages_ref++;
-        }
-        store->snap_slots[p] = cur;
-        if (prev_snap_blob != NULL) {
+        const bool was_blob_shared = (cur.flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
+
+        if (prev_snap_blob != NULL && !was_blob_shared) {
             zram_blob_release(store, prev_snap_blob, true);
         }
+
+        uint8_t new_flags = cur.flags & ZRAM_SLOT_ZSTD_INELIGIBLE;
+        if (cur.state != ZRAM_PAGE_FREE) {
+            new_flags |= ZRAM_SLOT_SNAP_TRACKED;
+            pages_ref++;
+        }
+        if (cur.blob != NULL) {
+            new_flags |= ZRAM_SLOT_BLOB_SHARED;
+        }
+        store->slots[p].flags = new_flags;
+        cur.flags = new_flags;
+        store->snap_slots[p] = cur;
     }
     store->snap_high_water = live_hw;
 
@@ -964,9 +984,8 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
             if (zblob != NULL) {
                 uint16_t new_size = zblob->size;
                 uint64_t new_foot = zram_alloc_footprint(new_size);
-                bool pinned = atomic_load_explicit(&lz4_blob->refcount,
-                                                   memory_order_relaxed) > 2U;
-                uint64_t reclaim_foot = pinned ? 0ULL : zram_alloc_footprint(lz4_size);
+                bool blob_shared = (slot->flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
+                uint64_t reclaim_foot = blob_shared ? 0ULL : zram_alloc_footprint(lz4_size);
 
                 pthread_mutex_lock(&store->acct_lock);
                 bool fits = true;
@@ -990,9 +1009,12 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
                     slot->blob = zblob;
                     slot->size = new_size;
                     slot->state = ZRAM_PAGE_ZSTD;
+                    slot->flags &= ~ZRAM_SLOT_BLOB_SHARED;
                     zblob = NULL;
 
-                    zram_blob_release(store, lz4_blob, false);
+                    if (!blob_shared) {
+                        zram_blob_release(store, lz4_blob, false);
+                    }
                     atomic_fetch_add_explicit(&store->bg_compactions, 1ULL,
                                               memory_order_relaxed);
                     compacted++;
@@ -1039,10 +1061,15 @@ int zram_store_reset(zram_store_t *store)
     }
 
     for (uint32_t p = 0U; p < reset_limit; ++p) {
-        zram_blob_release(store, store->slots[p].blob, true);
+        bool blob_shared = (store->slots[p].flags & ZRAM_SLOT_BLOB_SHARED) != 0U;
+        if (store->slots[p].blob != NULL) {
+            zram_blob_release(store, store->slots[p].blob, true);
+        }
         memset(&store->slots[p], 0, sizeof(store->slots[p]));
 
-        zram_blob_release(store, store->snap_slots[p].blob, true);
+        if (store->snap_slots[p].blob != NULL && !blob_shared) {
+            zram_blob_release(store, store->snap_slots[p].blob, true);
+        }
         memset(&store->snap_slots[p], 0, sizeof(store->snap_slots[p]));
     }
 
