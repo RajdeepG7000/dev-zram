@@ -76,7 +76,7 @@ const SLIDER_META: {
   { key: 'qnx_traces', shortLabel: 'QNX 8.0 Kernel Traces (.kev / text)', colorClass: 'accent-teal-400' },
   { key: 'qnx_binaries_cores', shortLabel: 'QNX 8.0 ELF Binaries & Core Dumps', colorClass: 'accent-sky-400' },
   { key: 'public_can_bus', shortLabel: 'Automotive CAN Bus Logs (Public)', colorClass: 'accent-cyan-400' },
-  { key: 'robotics_telemetry', shortLabel: 'Robot Arm Telemetry (LeRobot / MuJoCo)', colorClass: 'accent-violet-400' },
+  { key: 'robotics_telemetry', shortLabel: 'Robot Arm Telemetry (HF LeRobot)', colorClass: 'accent-violet-400' },
   { key: 'control_media', shortLabel: 'Compressed Camera Media (~1.0x Control)', colorClass: 'accent-amber-400' },
 ];
 
@@ -289,7 +289,7 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
                   {formatMbOrGb(result.totalPhysicalFootprintMb)}
                 </div>
                 <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                  Incl. {result.metadataOverheadMb.toFixed(2)} MB page table
+                  Incl. {result.metadataOverheadMb.toFixed(2)} MB 12-class slab + slot table
                 </div>
               </div>
 
@@ -363,7 +363,7 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
           <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-2 border-t border-slate-800/80">
             <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>
-              Ratios derived from real-data QNX 8.0 QEMU + KVM measurements + 16 B/page descriptor table (compressed camera media stays ~1.00x).
+              Ratios derived strictly by exact real-data category on QNX 8.0 QEMU + KVM + fixed 12-class zero-malloc slab & slot-table accounting (compressed camera media stays ~1.00x).
             </span>
           </div>
         </div>

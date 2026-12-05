@@ -226,7 +226,7 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
         <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
           {summary.snapshot_cow_faults !== undefined && (
             <span className="px-2.5 py-1 rounded-md bg-violet-950/35 border border-violet-500/35 text-violet-200">
-              {summary.snapshot_cow_faults.toLocaleString()} CoW faults · {(summary.pages_zstd ?? 0).toLocaleString()} Zstd pages
+              {summary.snapshot_cow_faults.toLocaleString()} CoW faults · {(summary.rt_fastpath_writes ?? 0).toLocaleString()} RT fastpath W
             </span>
           )}
           <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-300">

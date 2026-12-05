@@ -1,54 +1,53 @@
 # `dev-zram` Demo Video Script — Target Runtime: `2:40` (Strictly Under `2:45` / `3:00`)
 
-> **Compliance & Honesty Rules (Verify Before Recording):**
-> - **Total Runtime:** **`2:40` (`160 seconds`)** — strictly under `2:45`, with the **final `55 seconds` (`1:45 – 2:40`) dedicated to the 3D MuJoCo 6-DOF Robot Arm driven by QNX OS 8.0 QEMU + A/B RT isolation proof, QNX-internal collision halt, `<100 us` CoW snapshot & replay alongside `dev-zram Studio`** (`examples/real_qnx8_qemu/arm_demo_backup.mp4` ready as crisp 720p30 backup).
+> **Compliance & Pacing Rules (Verified Before Recording):**
+> - **Total Runtime:** **`2:40` (`160 seconds`, `281` whitespace-delimited words @ `105 WPM` allowing natural pronunciation of QNX/C identifiers)** — Beat 1 trimmed to **54 words (`130 WPM`)** for a calm, authoritative hook, and the **final `55 seconds` (`1:45 – 2:40`) dedicated to the 3D MuJoCo 6-DOF Robot Arm + HUD-annotated `arm_demo_backup.mp4` (`0.49 MiB`) alongside `dev-zram Studio`**.
 > - **Audio & Visual Policy:** **ZERO background music** and **ZERO third-party corporate logos or trademarks**.
 > - **Measurement & Scope Labels:** State explicitly that all benchmarks are **measured on QNX 8.0 QEMU + KVM**, contrast MMU swap jitter vs. opt-in user-space storage, cite NHTSA `21V-035` as Linux MCUv1 eMMC wear evidence (never implying QNX), note camera media gets `1.00x`, and describe the robot arm demo as **simulated robot episodes**.
 
 ---
 
-## Timing Breakdown (`160s` = `2:40` Total)
+## Timing Breakdown (`160s` = `2:40` Total, `281` Words)
 
-| Beat | Timestamp | Duration | Focus |
-| :--- | :--- | :--- | :--- |
-| **1. RTOS Reality & Why Opt-In Storage** | `0:00 – 0:25` | `25s` | Why QNX 8.0 rejects MMU swap faults; 35% plumbing study, eMMC wear (`21V-035`) & zero-malloc `dev-zram` |
-| **2. Zero-Malloc Slab & Mounted `fs-qnx6`** | `0:25 – 1:00` | `35s` | 50k churn (`0` `malloc` calls), dual-arch `qcc 12.2.0` & live `devb-loopback` + `fs-qnx6.so` `/mnt/zram` |
-| **3. Real-Data Corpus, A/B RT Isolation & Codelab** | `1:00 – 1:45` | `45s` | 13-file real corpus (with/without zeros + 4K `lz4` CLI), Core-0 vs Core-1 A/B jitter (`0` misses) & `claat` codelab |
-| **4. 3D Simulated 6-DOF Arm Finale** | `1:45 – 2:40` | **`55s`** | **Wired `mlockall` Core-1 500 Hz QNX RT loop + SPSC -> `/dev/zram0`, `0.24 us` halt, `37 us` snapshot & replay** |
+| Beat | Timestamp | Duration | Words / Rate | Focus |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. RTOS Hook & Problem** | `0:00 – 0:25` | `25s` | `54w` (`130 WPM`) | Why QNX 8.0 rejects MMU swap; 35% plumbing study, `21V-035` eMMC wear & `dev-zram` |
+| **2. Zero-Malloc, Sandbox & `fs-qnx6`** | `0:25 – 1:00` | `35s` | `57w` (`98 WPM`) | 50k churn (`0` `malloc`), `procmgr_ability()` + `slog2`, & `/mnt/zram` `fs-qnx6.so` (`7.82x`) |
+| **3. Real-Data, `+8.9 us` A/B & Codelab** | `1:00 – 1:45` | `45s` | `76w` (`101 WPM`) | 13-file corpus (`1.81x` vs `1.80x` CLI), `182k`-op A/B isolation (`0` misses) & `claat` codelab |
+| **4. 3D Simulated 6-DOF Arm Finale** | `1:45 – 2:40` | **`55s`** | `94w` (`103 WPM`) | **Wired Core-1 500 Hz QNX RT (`34.78 us` p50), `0.18 us` halt, `5.0 us` snapshot & HUD replay** |
 
 ---
 
 ## Beat-by-Beat Script
 
-### Beat 1 — `0:00 – 0:25` (`25s`) | Why Opt-In User-Space Compression Instead of Swap
+### Beat 1 — `0:00 – 0:25` (`25s`, `54 words` @ `130 WPM`) | Why Opt-In Storage Instead of Swap
 - **On Screen:**
   - Show `README.md` opening + "6 RTOS Design Realities" table & QNX 8.0 Storage Comparison (`devb-ram` `1:1` `calloc` vs read-only `fs-qcfs` vs `dev-zram`).
 - **Voiceover:**
-  > *"QNX OS 8.0 rejects transparent MMU swap compression because page faults inject unbounded WCET jitter into real-time threads. Meanwhile, QNX's 2026 SDV report shows teams spend 35 percent of their effort on OS plumbing, and continuous logging wore out soldered eMMC flash on Linux-based MCUv1 units in NHTSA recall 21V-035. We found no existing compressed RAM block device for QNX, so we built `dev-zram` — compressing opt-in ephemeral block and file storage inside an isolated user-space Resource Manager completely off `procnto`'s page-fault path."*
+  > *"QNX OS 8.0 rejects MMU swap compression because page faults add unbounded WCET jitter. Yet QNX's 2026 study shows developers spend 35 percent of effort on OS plumbing, while heavy logging wore out eMMC flash on Linux MCUv1 units under recall 21V-035. Meet `dev-zram`, compressing opt-in ephemeral storage inside a zero-malloc QNX Resource Manager."*
 
 ---
 
-### Beat 2 — `0:25 – 1:00` (`35s`) | Zero-Malloc 12-Class Slab & Mounted `fs-qnx6` (`/mnt/zram`)
+### Beat 2 — `0:25 – 1:00` (`35s`, `57 words` @ `98 WPM`) | Static Zero-Heap Sandbox & Mounted `fs-qnx6`
 - **On Screen:**
-  - Left terminal: `make test-host && make qnx` showing `50,000 ops | runtime_malloc_calls=0 | glibc_heap_delta=0B` + `x86_64` & `aarch64le` builds.
-  - Right terminal (QNX 8.0 QEMU): `devb-loopback` + `mkqnx6fs -q /dev/lo0` + `mount -t qnx6 /dev/lo0 /mnt/zram` + concurrent `zramctl status /dev/zram0` (`7.86x`, `84.94%` saved, `runtime_malloc_calls=0`).
+  - Left terminal: `make test-host && make qnx` (`10` `x86_64` & `aarch64le` binaries, `50,000 ops | runtime_malloc_calls=0 | glibc_heap_delta=0B`).
+  - Right terminal (QNX 8.0 QEMU): `slog2_zram_excerpt.txt` (`procmgr_ability sandbox locked`, `latency_us=5`) + `qnx6_mount_verify.txt` (`mount -t qnx6 /dev/lo0 /mnt/zram`, `7.82x` / `83.71%` saved, `0 EBUSY`).
 - **Voiceover:**
-  > *"`dev-zram` pre-allocates a single `mmap` arena with 12 fixed slab classes and stack-resident QNX SDP 8.0 `liblz4` plus pre-warmed `libzstd` contexts — achieving zero runtime `malloc` calls across 50,000 variable-entropy churn operations. On QNX 8.0 QEMU, implementing `IOFUNC_PC_SYNC_IO`, `DCMD_CAM_DEVINFO`, and `SH_DENYNO` lets us mount QNX's power-safe `fs-qnx6` filesystem at `/mnt/zram` at `7.86x` compression with zero flash wear."*
+  > *"`dev-zram` pre-allocates a 12-class `mmap` slab arena, static thread and OCB pools, and stack-resident QNX SDP 8.0 `liblz4` plus pre-warmed `libzstd`, achieving zero runtime `malloc` calls across 50,000 churn operations. Post-attach, it locks down capabilities via `procmgr_ability` and logs to `slogger2`. Implementing `IOFUNC_PC_SYNC_IO` and `DCMD_CAM_DEVINFO` lets `devb-loopback` mount QNX's power-safe `fs-qnx6` filesystem at `/mnt/zram` at `7.82x` compression."*
 
 ---
 
-### Beat 3 — `1:00 – 1:45` (`45s`) | 13-File Real-Data Corpus, A/B RT Isolation & `claat` Codelab
+### Beat 3 — `1:00 – 1:45` (`45s`, `76 words` @ `101 WPM`) | Real-Data Corpus, A/B Isolation & `claat` Codelab
 - **On Screen:**
-  - Show `dev-zram Studio` **Real-Data Benchmarks** (`11.51 MB` corpus: `1.82x`/`1.73x` LZ4 matching 4 KB `lz4` CLI `1.81x`; `2.35x`/`2.23x` Zstd; `slog2` `4.57x`/`6.86x`; camera media control `1.00x`) and the **A/B RT Isolation** panel (`Condition A` `p50=48.18 us` vs `Condition B` `p50=101.12 us`, `0` missed deadlines across `16,083` Core-0 writes).
-  - Briefly flash `docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html`.
+  - In `dev-zram Studio`, use the sticky view bar: show **Real-Data Benchmarks** (`11.32 MB` corpus: `1.81x` LZ4 matching 4 KB `lz4` CLI `1.80x` green `MATCH` pill, `2.33x` Zstd, camera media `1.00x`) -> switch to **A/B RT Isolation** (`Condition A` `p99=246.90 us` vs `Condition B` `p99=255.80 us` = `+8.90 us` delta across `162,816` writes + `20,096` reads, `0` misses).
+  - Flash `docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html` showing the vector SVG & `hello-cow-snap` step.
 - **Voiceover:**
-  > *"Measured on QNX 8.0 QEMU with KVM, our 13-file real-data corpus — live `slog2info`, `.kev` traces, `dumper` crash cores, and licensed CAN and LeRobot telemetry — hits `1.82x` LZ4 matching `lz4` CLI's `1.81x` and `2.35x` with idle `libzstd`, while camera media stays at `1.00x` via raw fallback. Pinning `dev-zram` to Core 0 and a wired `mlockall` Priority-25 500-hertz loop to Core 1 proves zero missed deadlines even under 16,000 concurrent writes and 15 Copy-on-Write snapshots — all documented in our upstream-ready `qnx/codelabs` tutorial."*
+  > *"Measured on QNX 8.0 QEMU with KVM, our 13-file real-data corpus of live `slog2info`, `.kev` traces, `dumper` crash cores, and licensed CAN and LeRobot telemetry hits `1.81x` LZ4 matching `lz4` CLI's `1.80x` and `2.33x` with CoW-safe `libzstd`, while camera media stays at `1.00x`. Pinning `dev-zram` to Core 0 and a wired `mlockall` 500-hertz loop to Core 1 yields just an `8.9`-microsecond `p99` delta and zero missed deadlines across 182,000 storage operations, paired with our upstream-ready `qnx/codelabs` tutorial."*
 
 ---
 
-### Beat 4 — `1:45 – 2:40` (`55s` Finale) | 3D Simulated 6-DOF Arm Flight Recorder & Studio Replay
+### Beat 4 — `1:45 – 2:40` (`55s` Finale, `94 words` @ `103 WPM`) | 3D Simulated 6-DOF Arm & Replay
 - **On Screen:**
-  - Side-by-side: **Left** shows the 3D MuJoCo 6-DOF arm (`arm_demo_backup.mp4` / live WSLg) exchanging state at `100 Hz` with QNX 8.0 QEMU; **Right** shows `dev-zram Studio` **Physical AI Incident Snapshot & Trajectory Replay** panel.
-  - Obstacle collision @ `t = 4.0s` -> `0.24 us` QNX-internal halt command -> `37.0 us` `DCMD_ZRAM_SNAPSHOT` -> live 1,500-frame `.snap` trajectory replay!
+  - Side-by-side: **Left** plays the HUD-annotated 3D MuJoCo 6-DOF arm (`arm_demo_backup.mp4` / live WSLg) showing Act 1 (`LIVE 500 Hz`), Act 2 (`COLLISION HALT + SNAPSHOT`), and Act 3 (`REPLAY FROM /dev/zram0.snap`); **Right** shows `dev-zram Studio` **Physical AI Incident Snapshot & Trajectory Replay** scrubber.
 - **Voiceover:**
-  > *"Finally, watch `dev-zram` record simulated six-axis robot episodes with realistic sensor noise. On Core 1, our `mlockall`-wired Priority-25 500-hertz QNX control loop performs zero socket or file I/O, pushing 4-kilobyte frames into a lock-free ring buffer drained on Core 0 into `/dev/zram0` with zero flash writes. When an obstacle collision strikes, the QNX RT loop maintains zero missed deadlines and zero ring drops, computes the internal halt command in `0.24` microseconds, and triggers a `37`-microsecond Copy-on-Write snapshot — replaying all 1,500 pre-collision frames from `/dev/zram0.snap` with 100 percent CRC32 verification."*
+  > *"Finally, watch `dev-zram` record simulated six-axis robot episodes with realistic sensor noise. On Core 1, our `mlockall`-wired Priority-25 500-hertz QNX control loop runs at `34.8` microseconds median jitter with zero socket, file, or `snprintf` calls, pushing headers over a lock-free ring to a Priority-16 Core-0 recorder writing directly to `/dev/zram0` with zero flash writes. At `t = 4.0` seconds, an obstacle collision strikes: QNX maintains zero missed deadlines, computes the internal halt command in `0.18` microseconds, and triggers a `5.0`-microsecond Copy-on-Write snapshot, replaying all 1,500 pre-collision frames from `/dev/zram0.snap` with 100 percent CRC32 verification."*

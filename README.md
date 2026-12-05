@@ -1,14 +1,14 @@
 # `dev-zram` — Zero-Malloc Compressed RAM Resource Manager, Power-Safe `fs-qnx6` Mount & CoW Flight Recorder for QNX OS 8.0
 
-QNX OS 8.0 deliberately rejects transparent MMU page-fault and anonymous swap compression because trapping arbitrary pointer dereferences injects unbounded worst-case execution time (`WCET`) jitter into hard real-time threads. **`dev-zram`** solves embedded DRAM scarcity without touching `procnto`'s MMU fault path by compressing **explicit, opt-in ephemeral block and file storage** (`/dev/zram0`, `/mnt/zram` via `fs-qnx6.so`, and `/dev/zram0.snap`) inside an MMU-isolated, zero-runtime-`malloc` user-space Resource Manager (`runtime_malloc_calls = 0`).
+QNX OS 8.0 deliberately rejects transparent MMU page-fault and anonymous swap compression because trapping arbitrary pointer dereferences injects unbounded worst-case execution time (`WCET`) jitter into hard real-time threads. **`dev-zram`** solves embedded DRAM scarcity without touching `procnto`'s MMU fault path by compressing **explicit, opt-in ephemeral block and file storage** (`/dev/zram0`, `/mnt/zram` via `fs-qnx6.so`, and `/dev/zram0.snap`) inside an MMU-isolated, `procmgr_ability()`-sandboxed, zero-runtime-`malloc` user-space Resource Manager (`runtime_malloc_calls = 0`).
 
-[![Target OS](https://img.shields.io/badge/Target-QNX%20OS%208.0-0ea5e9)](#toolchain--target-environment)
-[![Toolchain](https://img.shields.io/badge/QNX%20SDP%208.0-qcc%2012.2.0-2dd4bf)](#toolchain--target-environment)
-[![Architectures](https://img.shields.io/badge/Arch-x86__64%20%7C%20aarch64le-818cf8)](#2-cross-compile-for-qnx-os-80-x86_64--aarch64le)
+[![Target OS](https://img.shields.io/badge/Target-QNX%20OS%208.0-0ea5e9)](#toolchain--evidence-of-qnx-80-use)
+[![Toolchain](https://img.shields.io/badge/QNX%20SDP%208.0-qcc%2012.2.0-2dd4bf)](#toolchain--evidence-of-qnx-80-use)
+[![Architectures](https://img.shields.io/badge/Arch-x86__64%20%7C%20aarch64le-818cf8)](#quickstart)
 [![Allocator](https://img.shields.io/badge/Runtime%20malloc()-0%20Calls%20(12--Class%20Slab)-f59e0b)](#6-rtos-design-realities--how-dev-zram-solves-them)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399)](LICENSE)
 
-> **Official `claat` Codelab Tutorial:** Open [`docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html`](docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html) (source: [`docs/codelab/dev-zram-compressed-ram-resmgr.md`](docs/codelab/dev-zram-compressed-ram-resmgr.md); GitHub Pages path: `https://<your-username>.github.io/dev-zram/codelab-site/dev-zram-compressed-ram-resmgr/index.html`). Written in the official qnx/codelabs format, ready to contribute upstream.
+> **Official `claat` Codelab & Live Studio:** Open [`docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html`](docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html) (source: [`docs/codelab/dev-zram-compressed-ram-resmgr.md`](docs/codelab/dev-zram-compressed-ram-resmgr.md); GitHub Pages CI via [`.github/workflows/pages.yml`](.github/workflows/pages.yml) publishes `/studio/` and `/codelab/`). Written in the official qnx/codelabs format, ready to contribute upstream.
 
 ---
 
@@ -30,7 +30,7 @@ We found no existing compressed RAM block device for QNX. Three documented indus
 | **`/dev/shmem`** | Yes (flat objects) | **No (`1:1` raw)** | None per directory | Uncompressed flat memory objects; lacks per-mount physical RAM caps, `fs-qnx6` semantics, or CoW snapshots |
 | **`fs-qcfs` / `fs-squash` / `devb-cnd`** | **No (Read-Only)** | Yes | Static image | Strictly **read-only** boot/asset filesystems — cannot absorb runtime `slog2` logs, `.kev` captures, or flight-recorder rings |
 | **Soldered eMMC / NVMe / QSPI** | Yes (`fs-qnx6`) | No | Partition size | Consumes finite flash P/E endurance under high-rate logging and incurs millisecond write-amplification spikes |
-| **`dev-zram` (This Project)** | **Yes (`fs-qnx6` + POSIX)** | **Yes (`liblz4` + `libzstd` + Zero Dedup)** | **Hard `--mem-limit` (`ENOSPC`)** | Startup-allocated 12-class `mmap` slab (`runtime_malloc_calls = 0`), `<100 us` CoW snapshots (`/dev/zram0.snap`), and **`0` flash wear** |
+| **`dev-zram` (This Project)** | **Yes (`fs-qnx6` + POSIX)** | **Yes (`liblz4` + `libzstd` + Zero Dedup)** | **Hard `--mem-limit` (`ENOSPC`)** | Startup-allocated 12-class `mmap` slab (`runtime_malloc_calls = 0`), `1–5 us` CoW snapshots (`/dev/zram0.snap`), and **`0` flash wear** |
 
 ---
 
@@ -42,8 +42,8 @@ We found no existing compressed RAM block device for QNX. Three documented indus
 | **2** | **Hard-RT vs. Compressible Isolation** | Mixing control stacks/heaps with compressed pages risks unpredictable tail latency | Hard-RT threads wire code, stack, and ring buffers via `mlockall(MCL_CURRENT \| MCL_FUTURE)` + prefaulting; only opt-in logs, `.kev` traces, `dumper` cores, and telemetry touch `/dev/zram0` |
 | **3** | **Priority Inversion & Lock Contention** | Compressing under a global mutex or unpinned background thread blocks RT callers | Lock-dropped stack `LZ4_compress_fast_extState` & pre-warmed `ZSTD_CCtx` outside locks + **16 `PTHREAD_PRIO_INHERIT` stripe mutexes** (tuned from `64 -> 16` on QNX 8.0 QEMU to cut `SyncMutexLock` kernel traps 4x during atomic CoW snapshots while staying 4x our 4-thread pool) + `_NTO_TCTL_RUNMASK` core pinning (`--runmask 0x1` vs `--rt-core 1`) |
 | **4** | **Cache-Resident Codec & Entropy Cutoff** | Trying to compress JPEG/H.264/encrypted streams wastes CPU cycles and bloats headers | 64-bit zero-page short-circuit (`0 B` allocated) + L1-resident stack `LZ4_stream_t` fast path + `4,032 B` raw abort (`ZRAM_PAGE_RAW` = `4096 B` cap) + `ZRAM_SLOT_ZSTD_INELIGIBLE` memoization |
-| **5** | **Bounded Pool & Zero Fragmentation** | Per-page runtime `malloc()`/`free()` causes allocator lock contention & heap swiss-cheesing | Single startup `mmap(MAP_PRIVATE \| MAP_ANON)` **12-class slab arena** (`128..4096 B`) + out-of-band `zram_blob_t` pool + O(1) empty-page reclamation (`used_slots == 0` -> `free_page_head`): **`runtime_malloc_calls = 0`**, **50,000-op churn `glibc_heap_delta = 0 B`**, deterministic `ENOSPC` |
-| **6** | **ISO 26262 Freedom From Interference** | Kernel-space drivers (`Ring 0`) share address space with safety-critical scheduling | Runs as an unprivileged QM user-space Resource Manager isolated by hardware MMU boundaries outside ASIL partitions, verified under heavy Core-0 saturation (`0` missed deadlines on Core 1) |
+| **5** | **Bounded Pool & Zero Fragmentation** | Per-page runtime `malloc()`/`free()` + dynamic worker/OCB `calloc` causes heap jitter | Startup `mmap(MAP_PRIVATE \| MAP_ANON)` **12-class slab arena** (`128..4096 B`, exact `ZRAM_PAGE_SIZE / cap_slots` physical share accounting) + `POOL_FLAG_RESERVE` + static 64-slot OCB bitmap: **`runtime_malloc_calls = 0`**, **50,000-op churn `glibc_heap_delta = 0 B`**, deterministic `ENOSPC` |
+| **6** | **ISO 26262 Freedom From Interference** | Monolithic `Ring 0` drivers share kernel memory with safety-critical scheduling | Runs as an MMU-isolated QM user-space process (`Ring 3`) locked down post-attach via **`procmgr_ability()`** (`DENY` & `LOCK` on `SPAWN, FORK, PATHSPACE, MOUNTIFS, SETUID, SETGID, CHROOT, REBOOT, MEM_PHYS`), verified under `162,816`-write Core-0 contention (`+8.90 us` `p99` delta, `0` misses on Core 1) |
 
 ---
 
@@ -52,13 +52,13 @@ We found no existing compressed RAM block device for QNX. Three documented indus
 ```mermaid
 flowchart TB
     subgraph Core1["Core 1: Wired Hard-RT Domain (--rt-core 1, mlockall)"]
-        RT["Thread 2: 500 Hz SCHED_FIFO Prio-25 Loop<br/>ClockPeriod(250 us) · TIMER_ABSTIME · Zero I/O<br/>0.24 us QNX-Internal Detect->Halt · Lock-Free SPSC Push"]
+        RT["Thread 2: 500 Hz SCHED_FIFO Prio-25 Loop<br/>ClockPeriod(250 us) · TIMER_ABSTIME · Zero I/O &amp; Zero snprintf<br/>0.18 us QNX-Internal Detect->Halt · 256 B Lock-Free SPSC Push"]
     end
 
-    subgraph Core0["Core 0: Housekeeping, Filesystem & Storage Domain (--runmask 0x1)"]
-        QNX6["Mounted Power-Safe Filesystem (/mnt/zram)<br/>devb-loopback + io-blk.so + fs-qnx6.so<br/>blksz=4096 · denyno · IOFUNC_PC_SYNC_IO"]
-        REC["Thread 3 (Prio 12->23) Recorder + Thread 1 (Prio 10) 100Hz Sim Bridge<br/>Drains SPSC Ring -> Direct /dev/zram0 · DCMD_ZRAM_SNAPSHOT"]
-        DISP["dev-zram Tri-Node Resmgr (/dev/zram0 · .snap · .stats)<br/>16x PTHREAD_PRIO_INHERIT Stripes · Lock-Dropped Stack liblz4<br/>Prio-8 Pre-Warmed libzstd · 12-Class mmap Slab (0 runtime malloc)"]
+    subgraph Core0["Core 0: Housekeeping, Filesystem &amp; Sandboxed Storage (--runmask 0x1)"]
+        QNX6["Mounted Power-Safe Filesystem (/mnt/zram)<br/>devb-loopback + io-blk.so + fs-qnx6.so<br/>7.82x Ratio (83.71% Saved) · SH_DENYNO"]
+        REC["Thread 3 (Prio 16->23) Recorder + Thread 1 (Prio 10) 100Hz Bridge<br/>Drains SPSC Ring -> Direct /dev/zram0 · DCMD_ZRAM_SNAPSHOT"]
+        DISP["dev-zram Static Resmgr (/dev/zram0 · .snap · .stats)<br/>POOL_FLAG_RESERVE · 64-Slot Static OCB · procmgr_ability() Sandbox<br/>16x PTHREAD_PRIO_INHERIT Stripes · 12-Class mmap Slab (0 malloc) · slog2"]
         QNX6 <--> DISP
         REC <--> DISP
     end
@@ -70,69 +70,66 @@ flowchart TB
 
 ## Live QNX 8.0 Benchmark & Isolation Results (`Measured on QNX 8.0 QEMU + KVM`)
 
-All metrics below were **measured on QNX 8.0 QEMU + KVM** (`QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64`, 2 vCPUs, hardware `ClockCycles()` timing, commit `789cf3c`) and stored in [`examples/real_qnx8_qemu/`](examples/real_qnx8_qemu/).
+All metrics below were **measured on QNX 8.0 QEMU + KVM** (`QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64`, 2 vCPUs, hardware `ClockCycles()` timing, commit `3fbb04a`) and stored in [`examples/real_qnx8_qemu/`](examples/real_qnx8_qemu/).
 
 ### 1. A/B Freedom-From-Interference RT Isolation Proof ([`rt_isolation_ab_report.json`](examples/real_qnx8_qemu/rt_isolation_ab_report.json))
 
-2,000 cycles (`4.0 s` at `500 Hz` / `2,000 us` period) of the `mlockall(MCL_CURRENT | MCL_FUTURE)` wired Priority-25 `qnx-arm-rt-ctrl` control loop pinned to **Core 1 (`--rt-core 1`)**, comparing idle **Core 0** vs. extreme **Core 0** `/dev/zram0` saturation (`--runmask 0x1`):
+2,000 cycles (`4.0 s` at `500 Hz` / `2,000 us` period) of the `mlockall(MCL_CURRENT | MCL_FUTURE)` wired Priority-25 `qnx-arm-rt-ctrl` control loop pinned to **Core 1 (`--rt-core 1`)**, comparing idle **Core 0** vs. intense **Core 0** `/dev/zram0` write+read+snapshot saturation (`--runmask 0x1`):
 
 | Condition (`Measured on QNX 8.0 QEMU + KVM`) | Core-0 `dev-zram` Contention Load | `p50` Jitter | `mean` Jitter | `p99` Jitter | `max` Jitter | Deadline Misses (`>2000 us`) | Runtime `malloc` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Condition A (`baseline_idle`)** | `0` writes (`/dev/zram0` idle on Core 0) | **`48.18 us`** | `67.85 us` | `358.42 us` | `683.34 us` | **`0 / 2,000`** | **`0`** |
-| **Condition B (`heavy_zram_contention`)** | **`16,083` writes**, **`9,651` Zstd compactions**, **`15` CoW snapshots (`35 us`)**, `1,181` CoW faults (`10.59 MB` slab used) | **`101.12 us`** (`+52.94 us`) | `177.22 us` | `1,314.13 us` | `1,726.24 us` | **`0 / 2,000`** | **`0`** |
-
-*(Note: Multi-hundred-microsecond `p99`/`max` tail jitter reflects unpinned Windows 11 / WSL2 / QEMU+KVM virtual-CPU exits rather than bare-metal QNX hardware; across both conditions, Core 1 suffered **zero missed 2 ms deadlines** and `dev-zram` executed **`0` runtime `malloc()` calls**.)*
+| **Condition A (`baseline_idle`)** | `0` ops (`/dev/zram0` idle on Core 0) | **`48.53 us`** | `58.37 us` | **`246.90 us`** | `1,003.29 us` | **`0 / 2,000`** | **`0`** |
+| **Condition B (`heavy_zram_contention`)** | **`162,816` writes**, **`20,096` reads**, `315` Zstd compactions, **`27` CoW snapshots (`46 us`)**, `2,048` CoW faults (`13.47 MB` slab) | **`32.58 us`** | `51.43 us` | **`255.80 us`** (`+8.90 us`!) | `998.20 us` | **`0 / 2,000`** | **`0`** |
 
 ### 2. Primary Evaluation: 13-File Real-Data Corpus & 4 KB `lz4` CLI Sanity Check ([`real_data_report.json`](examples/real_qnx8_qemu/real_data_report.json))
 
-*Dataset URLs, SHA-256 hashes, and licenses are recorded in [`dataset_attributions.json`](examples/real_qnx8_qemu/dataset_attributions.json). `runtime_malloc_calls = 0` across the entire `11.51 MB` benchmark.*
+*Dataset URLs, SHA-256 hashes, and licenses are recorded in [`dataset_attributions.json`](examples/real_qnx8_qemu/dataset_attributions.json). `runtime_malloc_calls = 0` across all `11.32 MB`.*
 
-| Category (`11.51 MB` / `13` Files Total) | Data Source & License | Orig / Non-Zero Bytes | `liblz4` (`With 0s` / `No 0s`) | 4 KB `lz4` CLI Check | `libzstd` L3 (`With 0s` / `No 0s`) | CRC32 |
+| Category (`11.32 MB` / `13` Files Total) | Data Source & License | Orig / Non-Zero Bytes | `liblz4` (`With 0s` / `No 0s`) | 4 KB `lz4` CLI Check | `libzstd` L3 (`With 0s` / `No 0s`) | CRC32 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`qnx_slog2`** (`real_qnx_slog2.txt`) | Real QNX 8.0 VM `slog2info` (`QNX SDP 8.0`) | `69,986` / `69,986` (`0` zero pg) | **`4.57x` / `4.57x`** | `4.50x` | **`6.86x` / `6.86x`** | `PASSED` |
-| **`qnx_traces`** (`.kev` + `traceprinter` `.txt`) | Real QNX 8.0 VM `tracelogger` (`QNX SDP 8.0`) | `1,988,717` / `1,988,717` (`0` zero pg) | **`2.71x` / `2.71x`** | `2.68x` | **`4.45x` / `4.45x`** | `PASSED` |
+| **`qnx_slog2`** (`real_qnx_slog2.txt`) | Real QNX 8.0 VM `slog2info` (`QNX SDP 8.0`) | `68,599` / `68,599` (`0` zero pg) | **`4.34x` / `4.34x`** | `4.27x` | **`6.45x` / `6.45x`** | `PASSED` |
+| **`qnx_traces`** (`.kev` + `traceprinter` `.txt`) | Real QNX 8.0 VM `tracelogger` (`QNX SDP 8.0`) | `1,804,021` / `1,804,021` (`0` zero pg) | **`2.71x` / `2.71x`** | `2.69x` | **`4.47x` / `4.47x`** | `PASSED` |
 | **`qnx_binaries_cores`** (`procnto`, `libc`, `bzip2`, `dumper` `.core`) | Real QNX 8.0 VM (`QNX SDP 8.0`) | `3,780,192` / `3,182,176` (`146` zero pg) | **`1.74x` / `1.47x`** | `1.73x` | **`2.24x` / `1.88x`** | `PASSED` |
 | **`public_can_bus`** (`comma2k19` 87k CAN + `OpenDBC` `.dbc`) | `commaai/comma2k19` & `opendbc` (`MIT`) | `2,904,566` / `2,904,566` (`0` zero pg) | **`1.88x` / `1.88x`** | `1.87x` | **`2.54x` / `2.54x`** | `PASSED` |
 | **`robotics_telemetry`** (`19,631` SO-100 6-DOF frames) | HF `lerobot/svla_so100_pickplace` (`Apache-2.0`) | `1,413,432` / `1,413,432` (`0` zero pg) | **`1.87x` / `1.87x`** | `1.86x` | **`2.62x` / `2.62x`** | `PASSED` |
 | **`simulated_episode`** (Noisy 6-DOF MuJoCo raw telemetry) | Simulated MuJoCo Episode (`MIT`) | `768,000` / `768,000` (`0` zero pg) | **`1.51x` / `1.51x`** | `1.50x` | **`1.59x` / `1.59x`** | `PASSED` |
 | **`control_media`** (Dashcam PNG + JPEG negative control) | `commaai/comma2k19` (`MIT`) | `581,424` / `581,424` (`0` zero pg) | **`1.00x` / `1.00x`** | `1.00x` | **`1.00x` / `1.00x`** | `PASSED` |
-| **Overall 13-File Corpus** | **All Sources Combined (`0` `malloc` calls)** | **`11,506,317` / `10,908,301`** | **`1.82x` / `1.73x`** | **`1.81x`** | **`2.35x` / `2.23x`** | **`13/13 PASS`** |
+| **Overall 13-File Corpus** | **All Sources Combined (`0` `malloc` calls)** | **`11,320,234` / `10,722,218`** | **`1.81x` / `1.72x`** | **`1.80x`** | **`2.33x` / `2.21x`** | **`13/13 PASS`** |
 
-### 3. Mounted `fs-qnx6`, 50k Slab Churn & Synthetic Stress (`Measured on QNX 8.0 QEMU + KVM`)
+### 3. Mounted `fs-qnx6`, 50k Slab Churn & Sub-100 us `ClockCycles()` Synthetic Stress
 
-- **Mounted `/mnt/zram` Power-Safe `fs-qnx6.so` ([`qnx6_mount_verify.txt`](examples/real_qnx8_qemu/qnx6_mount_verify.txt)):** `3,375,104 B` (`3.22 MiB` of `slog2`, ELF, and ring files) -> `429,437 B` compressed (`508,288 B` slab arena used / `16 MiB`, **`runtime_malloc_calls = 0`**, **`7.86x` ratio / `84.94%` net slab RAM saved**), verified with `cksum` CRC32 and concurrent `SH_DENYNO` `zramctl status` (`0` `EBUSY`). *(Note: priority-aware fast-path classification applies strictly to direct `/dev/zram0` clients via `ctp->info.priority`; writes through `/mnt/zram` carry `devb-loopback` worker priorities.)*
-- **50,000-Op Host Slab Churn & Synthetic QNX Stress ([`zram_bench_report.json`](examples/real_qnx8_qemu/zram_bench_report.json)):** Host ASan/UBSan/LeakSanitizer 50,000-op variable-entropy churn hit all `12/12` slab classes (`286` deterministic `ENOSPC` reclaims, `100%` arena refill -> `0 B` reset, `runtime_malloc_calls = 0`, `glibc_heap_delta = 0 B`). On QNX 8.0 QEMU, `zram-bench` achieved `4.60x` payload compression (`54.98%` net slab RAM saved including CoW + slab backing pages), **`5 us` `DCMD_ZRAM_SNAPSHOT` latency** (`14 us` via `zramctl snapshot` CLI), and `runtime_malloc_calls = 0`.
+- **Mounted `/mnt/zram` Power-Safe `fs-qnx6.so` ([`qnx6_mount_verify.txt`](examples/real_qnx8_qemu/qnx6_mount_verify.txt)):** `3,375,104 B` (`3.22 MiB` of `slog2`, ELF, and ring files) -> `431,447 B` compressed (`549,947 B` / `537.06 KiB` physical slab used, **`runtime_malloc_calls = 0`**, **`7.82x` payload ratio / `83.71%` net slab RAM saved**), verified with `cksum` CRC32 and concurrent `SH_DENYNO` `zramctl status` (`0` `EBUSY`). *(Note: priority-aware fast-path classification applies strictly to direct `/dev/zram0` clients via `ctp->info.priority`; `/mnt/zram` writes carry `devb-loopback` worker priorities.)*
+- **50,000-Op Host Slab Churn & Synthetic QNX Stress ([`zram_bench_report.json`](examples/real_qnx8_qemu/zram_bench_report.json)):** Host ASan/UBSan/LeakSanitizer 50,000-op churn hit `12/12` classes (`286` `ENOSPC` reclaims, `100%` refill -> `0 B` reset, `runtime_malloc_calls = 0`, `glibc_heap_delta = 0 B`). On QNX 8.0 QEMU, CoW-safe Zstd + strict `ZRAM_PAGE_SIZE / cap_slots` slab accounting achieved **`4.51x` payload ratio (`77.8%` byte reduction) and `69.05%` net slab RAM saved** (`1.52 MiB` slab used including 12-class backing-page share & `80` raw RNG pages), **`5 us` `DCMD_ZRAM_SNAPSHOT` latency** (`1 us` in [`hello_cow_snap_output.txt`](examples/real_qnx8_qemu/hello_cow_snap_output.txt)), and hardware `ClockCycles()` per-4KiB **`p50 = 3.08–25.70 us` W / `3.57–7.70 us` R (`p99 < 100 us` across all 6 profiles; `166.77–490.03 MB/s`)**.
 
-### 4. 3-Thread Simulated 6-DOF Robot Arm Flight Recorder ([`physical_ai_episode_report.json`](examples/real_qnx8_qemu/physical_ai_episode_report.json), `Measured on QNX 8.0 QEMU + KVM`)
+### 4. 3-Thread Simulated 6-DOF Robot Arm Flight Recorder ([`physical_ai_episode_report.json`](examples/real_qnx8_qemu/physical_ai_episode_report.json))
 
 | Metric | Measured Value (`QNX 8.0 QEMU + KVM`) | Architectural Scope & Verification |
 | :--- | :--- | :--- |
-| **Wired RT Loop (`Thread 2`, Core 1)** | **`500 Hz` (`2,990` frames / `6.0 s`)** | `--rt-core 1`, `mlockall=true`, `SCHED_FIFO` Prio 25, **zero socket/file I/O** (`100 Hz` sim bridge + Prio-12 Recorder + `dev-zram --runmask 0x1` on Core 0) |
-| **Deadlines & SPSC Ring Drops** | **`0` Missed Deadlines · `0` SPSC Drops** | `p50 = 744.44 us`, `p99 = 1,304.92 us` wakeup jitter (`0` execution overruns) |
-| **QNX-Internal Collision Halt** | **`0.24 us` (`qnx_internal_detect_to_halt_cmd`)** | Pure QNX-side time from threshold detection (`t = 3.986 s`) to active-damping halt torque publication |
-| **Zero-Copy CoW Snapshot (`Thread 3`)** | **`37.0 us` (`< 100 us`)** | Measured via `ClockCycles()` under concurrent recording; `942` post-collision CoW splits |
-| **Simulated Episode Storage & Replay** | **`4.17x` (`0 B` Flash Writes)** | `8,388,608 B -> 2,009,694 B` (noisy simulated 6-DOF frames); **`1,500 / 1,500`** `.snap` frames CRC32-verified + [`arm_demo_backup.mp4`](examples/real_qnx8_qemu/arm_demo_backup.mp4) (`0.46 MiB`) |
+| **Wired RT Loop (`Thread 2`, Core 1)** | **`500 Hz` (`2,994` frames / `6.0 s`)** | `--rt-core 1`, `mlockall=true`, `SCHED_FIFO` Prio 25, **zero socket/file/`snprintf` I/O** (`100 Hz` bridge + Prio-16 Recorder + `dev-zram --runmask 0x1` on Core 0) |
+| **Period Jitter & Deadlines** | **`0` Missed Deadlines · `0` SPSC Drops** | **`p50 = 34.78 us`**, **`p99 = 343.81 us`**, **`max = 1,319.57 us`** (`< 2,000 us` period!) |
+| **QNX-Internal Collision Halt** | **`0.18 us` (`qnx_internal_detect_to_halt_cmd`)** | Pure QNX-side time from threshold detection (`t = 4.0 s`) to active-damping halt torque publication |
+| **Zero-Copy CoW Snapshot (`Thread 3`)** | **`5.0 us` (`< 100 us`)** | `946` post-collision CoW splits; **`2,994 / 2,994` (`100%`) `rt_fastpath_writes`** (Prio 16 > cutoff 15) |
+| **Simulated Episode Storage & Replay** | **`4.18x` (`0 B` Flash Writes)** | `8,388,608 B -> 2,008,999 B`; **`1,500 / 1,500`** `.snap` frames CRC32-verified + HUD-annotated [`arm_demo_backup.mp4`](examples/real_qnx8_qemu/arm_demo_backup.mp4) (`0.49 MiB`) |
 
 ---
 
 ## Quickstart
 
 ```bash
-# 1. Host unit + 50,000-op zero-malloc slab churn & sanitizer tests
-make test-host
+# 1. Preflight check + host unit & 50,000-op zero-malloc slab churn tests
+./scripts/check_env.sh && make test-host
 
-# 2. Dual-architecture QNX SDP 8.0 cross-compile (x86_64 & aarch64le, 0 warnings)
+# 2. Dual-architecture QNX SDP 8.0 cross-compile (10 binaries across x86_64 & aarch64le)
 set +u && source ~/qnx800/qnxsdp-env.sh && set -u
 make qnx
 
-# 3. Live QNX 8.0 QEMU verification: QNX6 mount, real-data corpus & A/B RT isolation
-./scripts/check_env.sh
+# 3. Live QNX 8.0 QEMU verification: QNX6 mount, hello-cow-snap, real-data corpus & A/B RT isolation
 ./scripts/start_qemu.sh
 ./scripts/verify_qnx_qemu.sh
 ./scripts/bench_real_data.sh
 ./scripts/verify_rt_isolation.sh
 
-# 4. Simulated 6-DOF robot arm flight recorder (--runmask 0x1 Core 0 vs --rt-core 1 Core 1)
+# 4. Simulated 6-DOF robot arm flight recorder (auto-creates .venv if missing + renders HUD MP4)
 ./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify \
   --render-mp4 examples/real_qnx8_qemu/arm_demo_backup.mp4
 ./scripts/stop_qemu.sh
@@ -143,19 +140,30 @@ cd web && npm install && npm test && npm run dev
 
 ---
 
-## Toolchain & Evidence of QNX Use
+## Toolchain & Evidence of QNX 8.0 Use
 
-- **Verified Toolchain:** **QNX SDP 8.0** (`qcc 12.2.0` `gcc_ntox86_64` & `gcc_ntoaarch64le`, `-O2 -Wall -Wextra -Werror -std=gnu11 -llz4 -lzstd`), **QNX OS 8.0.0** (`procnto-smp-instr`, 2 vCPUs via `mkqnximage`), **QEMU `8.2.2` + KVM**, WSL2 `Ubuntu-24.04` (`gcc 13.3.0`, `lz4 1.9.4`, `Python 3.12` + `MuJoCo` + `ffmpeg`, `Node.js v20.20.2`, Google `claat`).
-- **Judge Technical Q&A:** See [`submission/JUDGE_QA_CHEATSHEET.md`](submission/JUDGE_QA_CHEATSHEET.md) for architectural deep-dives on WCET, slab fragmentation, priority inheritance, and ISO 26262 freedom from interference.
+- **Verified Toolchain:** **QNX SDP 8.0** (`qcc 12.2.0` `gcc_ntox86_64` & `gcc_ntoaarch64le`, `-O2 -Wall -Wextra -Werror -std=gnu11 -llz4 -lzstd -lslog2`), **QNX OS 8.0.0** (`procnto-smp-instr`, 2 vCPUs via `mkqnximage`), **QEMU `8.2.2` + KVM**, WSL2 `Ubuntu-24.04`, Google `claat`.
+- **Judge Technical Q&A:** See [`submission/JUDGE_QA_CHEATSHEET.md`](submission/JUDGE_QA_CHEATSHEET.md) for deep-dives on WCET, slab accounting, priority inheritance, `procmgr_ability()` sandboxing, and ISO 26262 FFI.
 
-| File / Artifact | QNX OS 8.0 APIs & SDP Utilities Used | Purpose & Verification Evidence |
-| :--- | :--- | :--- |
-| [`include/zram_protocol.h`](include/zram_protocol.h) | `<devctl.h>`, `__DIOF`, `__DIOT`, `__DIOTF`, `__DION` | Typed QNX `devctl()` protocol + `slab_arena_bytes`, `slab_used_bytes`, `runtime_malloc_calls` telemetry |
-| [`src/dev_zram.c`](src/dev_zram.c) | `ChannelCreate()`, `dispatch_create_channel()`, `resmgr_attach()`, `thread_pool_create()`, `ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT)`, `IOFUNC_PC_SYNC_IO`, `DCMD_CAM_DEVINFO`, `_IO_XTYPE_OFFSET`, `ctp->info.priority`, `TraceEvent()` | Core-pinnable (`--runmask`) QNX 8.0 Resource Manager exposing `/dev/zram0` (`fs-qnx6` mountable), `/dev/zram0.snap`, and `/dev/zram0.stats` |
-| [`src/zram_store.c`](src/zram_store.c) & [`src/zram_lz4.c`](src/zram_lz4.c) | `mmap(MAP_ANON)`, `PTHREAD_PRIO_INHERIT` (16 stripes), `ClockCycles()`, `<lz4/lz4.h>`, `<zstd/zstd.h>` | Zero-runtime-`malloc` 12-class slab store (`LZ4_compress_fast_extState` + pre-warmed `ZSTD_CCtx`/`DCtx`) & `5–37 us` lazy CoW snapshots |
-| [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | `mlockall(MCL_CURRENT\|MCL_FUTURE)`, `ThreadCtl(_NTO_TCTL_RUNMASK)`, `SCHED_FIFO` (Prio 25), `ClockPeriod(250 us)`, `clock_nanosleep(TIMER_ABSTIME)` | Wired Core-1 `500 Hz` RT controller + `--isolation-bench` A/B jitter harness + lock-free SPSC flight recorder |
-| [`scripts/`](scripts/) & [`examples/real_qnx8_qemu/`](examples/real_qnx8_qemu/) | `mkqnximage`, `devb-loopback`, `fs-qnx6.so`, `mkqnx6fs`, `slog2info`, `dumper`, `pidin`, `tracelogger`, `traceprinter` | `rt_isolation_ab_report.json`, `real_data_report.json`, `dataset_attributions.json`, `qnx6_mount_verify.txt`, `zram_bench_report.json`, `physical_ai_episode_report.json`, `qnx8_kernel_trace_excerpt.txt` |
-| [`docs/codelab/`](docs/codelab/) & [`docs/codelab-site/`](docs/codelab-site/) | Official Google `claat` + `qnx/codelabs` metadata standard | Step-by-step QNX 8.0 Resource Manager tutorial (`dev-zram-compressed-ram-resmgr`) |
+### 15-Point QNX-Specific API & Technology Evidence Matrix
+
+| # | QNX OS 8.0 Technology / API | Source / Script Location | Captured Live QNX 8.0 Verification Proof |
+| :- | :--- | :--- | :--- |
+| **1** | **Multi-Threaded Resmgr (`ChannelCreate`, `dispatch_create_channel`, `resmgr_attach`, `POOL_FLAG_RESERVE`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`uname_pidin.txt`](examples/real_qnx8_qemu/uname_pidin.txt) (`pid 1228823`, static `tids 1..7`) |
+| **2** | **Static OCB Pool & Stateless I/O (`iofunc_funcs_t`, `_IO_XTYPE_OFFSET`, `SH_DENYNO`)** | [`src/dev_zram.c`](src/dev_zram.c) | 64-slot bitmap OCB (`0` heap calls on `open`/`close`) + 4-thread `pread`/`pwrite` stress |
+| **3** | **Least-Privilege Capability Sandbox (`procmgr_ability()`, `PROCMGR_AOP_DENY \| PROCMGR_AOP_LOCK`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`slog2_zram_excerpt.txt`](examples/real_qnx8_qemu/slog2_zram_excerpt.txt) (`SPAWN,FORK,PATHSPACE,MOUNTIFS,MEM_PHYS` locked) |
+| **4** | **Native Structured System Logging (`<sys/slog2.h>`, `slog2_register`, `slog2f`, `-lslog2`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`slog2_zram_excerpt.txt`](examples/real_qnx8_qemu/slog2_zram_excerpt.txt) & `real_qnx_slog2.txt` (`4.34x` LZ4 / `6.45x` Zstd) |
+| **5** | **Typed `<devctl.h>` Control Plane (`__DIOF`, `__DIOT`, `__DIOTF`, `DCMD_ZRAM_SNAPSHOT`)** | [`include/zram_protocol.h`](include/zram_protocol.h), [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) | [`hello_cow_snap_output.txt`](examples/real_qnx8_qemu/hello_cow_snap_output.txt) (`1 us` CoW snapshot) & [`zramctl_status.txt`](examples/real_qnx8_qemu/zramctl_status.txt) |
+| **6** | **Power-Safe QNX6 Mount (`devb-loopback`, `io-blk.so`, `fs-qnx6.so`, `mkqnx6fs`, `IOFUNC_PC_SYNC_IO`, `DCMD_CAM_DEVINFO`)** | [`src/dev_zram.c`](src/dev_zram.c), [`scripts/verify_qnx_qemu.sh`](scripts/verify_qnx_qemu.sh) | [`qnx6_mount_verify.txt`](examples/real_qnx8_qemu/qnx6_mount_verify.txt) (`/mnt/zram` `7.82x`, `83.71%` saved, `0 EBUSY`) |
+| **7** | **Priority-Propagating IPC (`ctp->info.priority >= --rt-prio-cutoff`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`physical_ai_episode_report.json`](examples/real_qnx8_qemu/physical_ai_episode_report.json) (`2,994/2,994` `rt_fastpath_writes`) |
+| **8** | **Real-Time Priority Inheritance (`PTHREAD_PRIO_INHERIT` 16-Stripe Mutexes)** | [`src/zram_store.c`](src/zram_store.c) | Eliminates priority inversion while keeping CoW snapshot traps to `1–5 us` |
+| **9** | **CPU Core Affinity (`ThreadCtl`, `_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT`, `_NTO_TCTL_RUNMASK`)** | [`src/dev_zram.c`](src/dev_zram.c), [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | [`rt_isolation_ab_report.json`](examples/real_qnx8_qemu/rt_isolation_ab_report.json) (`+8.90 us` `p99` delta under `182k+` Core-0 ops) |
+| **10** | **Wired Deterministic RT Loop (`mlockall`, `SCHED_FIFO`, `ClockPeriod(250 us)`, `TIMER_ABSTIME`)** | [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | `500 Hz` (`p50=34.78 us`, `0` deadline misses, `0.18 us` QNX-internal halt) |
+| **11** | **Sub-Microsecond Hardware Cycle Timing (`ClockCycles()`, `SYSPAGE_ENTRY(qtime)->cycles_per_sec`)** | [`src/zram_store.c`](src/zram_store.c), [`src/zram_bench.c`](src/zram_bench.c) | [`zram_bench_report.json`](examples/real_qnx8_qemu/zram_bench_report.json) (`p50=3.08–25.70 us` W, `3.57–7.70 us` R) |
+| **12** | **Instrumented Microkernel Tracing (`TraceEvent`, `tracelogger`, `traceprinter`)** | [`src/dev_zram.c`](src/dev_zram.c), [`scripts/verify_qnx_qemu.sh`](scripts/verify_qnx_qemu.sh) | [`qnx8_kernel_trace_excerpt.txt`](examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt) (`pid 1228823` `USREVENT:101` + `MSG_REPLYV`) |
+| **13** | **QNX Crash Core Capture (`dumper`) & Target ELF Binaries (`procnto-smp-instr`, `libc.so.6`)** | [`scripts/bench_real_data.sh`](scripts/bench_real_data.sh) | [`real_data_report.json`](examples/real_qnx8_qemu/real_data_report.json) (`qnx8_process_dump.core`: `2.07x` LZ4 / `2.68x` Zstd) |
+| **14** | **Native QNX SDP 8.0 Codecs (`<lz4/lz4.h>` `-llz4` & `<zstd/zstd.h>` `-lzstd`)** | [`src/zram_lz4.c`](src/zram_lz4.c), [`src/zram_store.c`](src/zram_store.c) | Stack `LZ4_compress_fast_extState` (`1.81x` vs `1.80x` CLI) + pre-warmed `ZSTD_CCtx` (`2.33x`) |
+| **15** | **Dual-Arch `qcc 12.2.0` Build (`x86_64` & `aarch64le`), `mkqnximage` & Embedded IFS Buildfile** | [`Makefile`](Makefile), [`packaging/dev_zram_ifs.build`](packaging/dev_zram_ifs.build), [`scripts/stage_qnx_guest.sh`](scripts/stage_qnx_guest.sh) | 10 zero-warning QNX 8.0 ELF binaries + turnkey `mkifs` target recipe |
 
 ---
 

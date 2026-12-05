@@ -134,7 +134,7 @@ export const PageTableHeatmap: React.FC<PageTableHeatmapProps> = ({ pages, hasEx
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Dual-tier page inspection across Zero-Dedup (cyan), RT LZ4 (emerald), Idle Zstd-L3 (violet), Raw 4K (amber), and Free/Discarded (slate).
+            Dual-tier page inspection across Zero-Dedup (cyan), RT LZ4 (emerald), Idle Zstd-L3 (violet), Raw 4K (amber), and Free/Discarded (slate).{counts.zstd > 0 ? ` (${counts.zstd} cold LZ4 pages actively compacted to Zstd-L3; ${counts.compressed} hot LZ4 pages remaining.)` : ''}
           </p>
         </div>
 

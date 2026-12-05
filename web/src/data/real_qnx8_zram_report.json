@@ -13,24 +13,24 @@
     "disksize_bytes": 33554432,
     "mem_limit_bytes": 16777216,
     "orig_data_bytes": 5144576,
-    "compr_data_bytes": 1118242,
-    "mem_used_total": 2315904,
+    "compr_data_bytes": 1140826,
+    "mem_used_total": 1592399,
     "slab_arena_bytes": 16777216,
-    "slab_used_bytes": 2315904,
+    "slab_used_bytes": 1592399,
     "runtime_malloc_calls": 0,
-    "compression_ratio": 4.6,
-    "ram_saved_pct": 54.98,
+    "compression_ratio": 4.51,
+    "ram_saved_pct": 69.05,
     "pages_total": 8192,
     "pages_used": 1256,
     "pages_zero": 232,
-    "pages_compressed": 0,
-    "pages_zstd": 944,
+    "pages_compressed": 48,
+    "pages_zstd": 896,
     "pages_raw": 80,
     "read_ops": 1280,
     "write_ops": 1344,
     "rt_fastpath_writes": 48,
     "std_writes": 1296,
-    "bg_compactions": 992,
+    "bg_compactions": 944,
     "snapshot_active": true,
     "snapshot_latency_us": 5,
     "snapshot_cow_faults": 16,
@@ -45,12 +45,12 @@
       "input_bytes": 1048576,
       "stored_bytes": 0,
       "ratio": 4096.0,
-      "write_mbps": 24.39,
-      "read_mbps": 30.12,
-      "p50_write_us": 105.83,
-      "p99_write_us": 1456.04,
-      "p50_read_us": 57.18,
-      "p99_read_us": 1093.27,
+      "write_mbps": 328.64,
+      "read_mbps": 317.2,
+      "p50_write_us": 3.08,
+      "p99_write_us": 79.33,
+      "p50_read_us": 7.7,
+      "p99_read_us": 45.92,
       "verified": true
     },
     {
@@ -59,12 +59,12 @@
       "input_bytes": 1048576,
       "stored_bytes": 383330,
       "ratio": 2.74,
-      "write_mbps": 30.35,
-      "read_mbps": 28.27,
-      "p50_write_us": 58.98,
-      "p99_write_us": 929.67,
-      "p50_read_us": 105.41,
-      "p99_read_us": 944.24,
+      "write_mbps": 166.77,
+      "read_mbps": 288.62,
+      "p50_write_us": 23.55,
+      "p99_write_us": 99.9,
+      "p50_read_us": 3.88,
+      "p99_read_us": 50.38,
       "verified": true
     },
     {
@@ -73,12 +73,12 @@
       "input_bytes": 1048576,
       "stored_bytes": 208281,
       "ratio": 5.03,
-      "write_mbps": 29.24,
-      "read_mbps": 22.29,
-      "p50_write_us": 71.96,
-      "p99_write_us": 666.56,
-      "p50_read_us": 71.25,
-      "p99_read_us": 1454.45,
+      "write_mbps": 169.71,
+      "read_mbps": 294.01,
+      "p50_write_us": 22.18,
+      "p99_write_us": 87.53,
+      "p50_read_us": 4.31,
+      "p99_read_us": 52.3,
       "verified": true
     },
     {
@@ -87,12 +87,12 @@
       "input_bytes": 1048576,
       "stored_bytes": 501909,
       "ratio": 2.09,
-      "write_mbps": 16.85,
-      "read_mbps": 22.33,
-      "p50_write_us": 122.75,
-      "p99_write_us": 1938.9,
-      "p50_read_us": 71.25,
-      "p99_read_us": 1518.3,
+      "write_mbps": 195.53,
+      "read_mbps": 302.23,
+      "p50_write_us": 25.7,
+      "p99_write_us": 75.28,
+      "p50_read_us": 4.55,
+      "p99_read_us": 51.19,
       "verified": true
     },
     {
@@ -101,12 +101,12 @@
       "input_bytes": 1048576,
       "stored_bytes": 1048576,
       "ratio": 1.0,
-      "write_mbps": 25.1,
-      "read_mbps": 28.58,
-      "p50_write_us": 89.77,
-      "p99_write_us": 1623.23,
-      "p50_read_us": 82.66,
-      "p99_read_us": 1154.45,
+      "write_mbps": 286.98,
+      "read_mbps": 490.03,
+      "p50_write_us": 6.46,
+      "p99_write_us": 52.0,
+      "p50_read_us": 3.57,
+      "p99_read_us": 61.03,
       "verified": true
     },
     {
@@ -115,12 +115,12 @@
       "input_bytes": 1048576,
       "stored_bytes": 400166,
       "ratio": 2.62,
-      "write_mbps": 19.15,
-      "read_mbps": 24.28,
-      "p50_write_us": 106.24,
-      "p99_write_us": 1383.4,
-      "p50_read_us": 57.57,
-      "p99_read_us": 1879.99,
+      "write_mbps": 171.85,
+      "read_mbps": 299.93,
+      "p50_write_us": 23.97,
+      "p99_write_us": 73.07,
+      "p50_read_us": 4.19,
+      "p99_read_us": 50.77,
       "verified": true
     }
   ],
@@ -327,243 +327,243 @@
     },
     {
       "page_index": 40,
-      "state": "zstd",
-      "compressed_bytes": 1115
+      "state": "compressed",
+      "compressed_bytes": 1584
     },
     {
       "page_index": 41,
-      "state": "zstd",
-      "compressed_bytes": 1112
+      "state": "compressed",
+      "compressed_bytes": 1609
     },
     {
       "page_index": 42,
-      "state": "zstd",
-      "compressed_bytes": 1126
+      "state": "compressed",
+      "compressed_bytes": 1599
     },
     {
       "page_index": 43,
-      "state": "zstd",
-      "compressed_bytes": 1104
+      "state": "compressed",
+      "compressed_bytes": 1605
     },
     {
       "page_index": 44,
-      "state": "zstd",
-      "compressed_bytes": 1127
+      "state": "compressed",
+      "compressed_bytes": 1577
     },
     {
       "page_index": 45,
-      "state": "zstd",
-      "compressed_bytes": 1095
+      "state": "compressed",
+      "compressed_bytes": 1566
     },
     {
       "page_index": 46,
-      "state": "zstd",
-      "compressed_bytes": 1108
+      "state": "compressed",
+      "compressed_bytes": 1544
     },
     {
       "page_index": 47,
-      "state": "zstd",
-      "compressed_bytes": 1096
+      "state": "compressed",
+      "compressed_bytes": 1546
     },
     {
       "page_index": 48,
-      "state": "zstd",
-      "compressed_bytes": 1073
+      "state": "compressed",
+      "compressed_bytes": 1485
     },
     {
       "page_index": 49,
-      "state": "zstd",
-      "compressed_bytes": 1061
+      "state": "compressed",
+      "compressed_bytes": 1471
     },
     {
       "page_index": 50,
-      "state": "zstd",
-      "compressed_bytes": 1093
+      "state": "compressed",
+      "compressed_bytes": 1555
     },
     {
       "page_index": 51,
-      "state": "zstd",
-      "compressed_bytes": 1091
+      "state": "compressed",
+      "compressed_bytes": 1545
     },
     {
       "page_index": 52,
-      "state": "zstd",
-      "compressed_bytes": 1097
+      "state": "compressed",
+      "compressed_bytes": 1569
     },
     {
       "page_index": 53,
-      "state": "zstd",
-      "compressed_bytes": 1103
+      "state": "compressed",
+      "compressed_bytes": 1577
     },
     {
       "page_index": 54,
-      "state": "zstd",
-      "compressed_bytes": 1135
+      "state": "compressed",
+      "compressed_bytes": 1612
     },
     {
       "page_index": 55,
-      "state": "zstd",
-      "compressed_bytes": 1112
+      "state": "compressed",
+      "compressed_bytes": 1600
     },
     {
       "page_index": 56,
-      "state": "zstd",
-      "compressed_bytes": 993
+      "state": "compressed",
+      "compressed_bytes": 1496
     },
     {
       "page_index": 57,
-      "state": "zstd",
-      "compressed_bytes": 1002
+      "state": "compressed",
+      "compressed_bytes": 1498
     },
     {
       "page_index": 58,
-      "state": "zstd",
-      "compressed_bytes": 1006
+      "state": "compressed",
+      "compressed_bytes": 1496
     },
     {
       "page_index": 59,
-      "state": "zstd",
-      "compressed_bytes": 996
+      "state": "compressed",
+      "compressed_bytes": 1499
     },
     {
       "page_index": 60,
-      "state": "zstd",
-      "compressed_bytes": 994
+      "state": "compressed",
+      "compressed_bytes": 1504
     },
     {
       "page_index": 61,
-      "state": "zstd",
-      "compressed_bytes": 999
+      "state": "compressed",
+      "compressed_bytes": 1499
     },
     {
       "page_index": 62,
-      "state": "zstd",
-      "compressed_bytes": 1010
+      "state": "compressed",
+      "compressed_bytes": 1497
     },
     {
       "page_index": 63,
-      "state": "zstd",
-      "compressed_bytes": 995
+      "state": "compressed",
+      "compressed_bytes": 1495
     },
     {
       "page_index": 64,
-      "state": "zstd",
-      "compressed_bytes": 1095
+      "state": "compressed",
+      "compressed_bytes": 1521
     },
     {
       "page_index": 65,
-      "state": "zstd",
-      "compressed_bytes": 1082
+      "state": "compressed",
+      "compressed_bytes": 1544
     },
     {
       "page_index": 66,
-      "state": "zstd",
-      "compressed_bytes": 1098
+      "state": "compressed",
+      "compressed_bytes": 1566
     },
     {
       "page_index": 67,
-      "state": "zstd",
-      "compressed_bytes": 1094
+      "state": "compressed",
+      "compressed_bytes": 1555
     },
     {
       "page_index": 68,
-      "state": "zstd",
-      "compressed_bytes": 1117
+      "state": "compressed",
+      "compressed_bytes": 1591
     },
     {
       "page_index": 69,
-      "state": "zstd",
-      "compressed_bytes": 1105
+      "state": "compressed",
+      "compressed_bytes": 1602
     },
     {
       "page_index": 70,
-      "state": "zstd",
-      "compressed_bytes": 1109
+      "state": "compressed",
+      "compressed_bytes": 1605
     },
     {
       "page_index": 71,
-      "state": "zstd",
-      "compressed_bytes": 1106
+      "state": "compressed",
+      "compressed_bytes": 1604
     },
     {
       "page_index": 72,
-      "state": "zstd",
-      "compressed_bytes": 1098
+      "state": "compressed",
+      "compressed_bytes": 1565
     },
     {
       "page_index": 73,
-      "state": "zstd",
-      "compressed_bytes": 1101
+      "state": "compressed",
+      "compressed_bytes": 1542
     },
     {
       "page_index": 74,
-      "state": "zstd",
-      "compressed_bytes": 1112
+      "state": "compressed",
+      "compressed_bytes": 1594
     },
     {
       "page_index": 75,
-      "state": "zstd",
-      "compressed_bytes": 1103
+      "state": "compressed",
+      "compressed_bytes": 1581
     },
     {
       "page_index": 76,
-      "state": "zstd",
-      "compressed_bytes": 1100
+      "state": "compressed",
+      "compressed_bytes": 1574
     },
     {
       "page_index": 77,
-      "state": "zstd",
-      "compressed_bytes": 1107
+      "state": "compressed",
+      "compressed_bytes": 1586
     },
     {
       "page_index": 78,
-      "state": "zstd",
-      "compressed_bytes": 1128
+      "state": "compressed",
+      "compressed_bytes": 1606
     },
     {
       "page_index": 79,
-      "state": "zstd",
-      "compressed_bytes": 1105
+      "state": "compressed",
+      "compressed_bytes": 1589
     },
     {
       "page_index": 80,
-      "state": "zstd",
-      "compressed_bytes": 1109
+      "state": "compressed",
+      "compressed_bytes": 1603
     },
     {
       "page_index": 81,
-      "state": "zstd",
-      "compressed_bytes": 1123
+      "state": "compressed",
+      "compressed_bytes": 1567
     },
     {
       "page_index": 82,
-      "state": "zstd",
-      "compressed_bytes": 1070
+      "state": "compressed",
+      "compressed_bytes": 1479
     },
     {
       "page_index": 83,
-      "state": "zstd",
-      "compressed_bytes": 1082
+      "state": "compressed",
+      "compressed_bytes": 1475
     },
     {
       "page_index": 84,
-      "state": "zstd",
-      "compressed_bytes": 1093
+      "state": "compressed",
+      "compressed_bytes": 1562
     },
     {
       "page_index": 85,
-      "state": "zstd",
-      "compressed_bytes": 1119
+      "state": "compressed",
+      "compressed_bytes": 1586
     },
     {
       "page_index": 86,
-      "state": "zstd",
-      "compressed_bytes": 1114
+      "state": "compressed",
+      "compressed_bytes": 1606
     },
     {
       "page_index": 87,
-      "state": "zstd",
-      "compressed_bytes": 1114
+      "state": "compressed",
+      "compressed_bytes": 1580
     },
     {
       "page_index": 88,

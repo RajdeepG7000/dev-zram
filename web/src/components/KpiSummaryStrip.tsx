@@ -8,6 +8,7 @@ import {
   FolderCheck,
   HardDrive,
   Layers,
+  Lock,
   ShieldAlert,
   Sparkles,
   TrendingDown,
@@ -31,6 +32,16 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
 
   const bytesSaved = Math.max(0, summary.orig_data_bytes - summary.mem_used_total);
   const totalOps = summary.read_ops + summary.write_ops;
+
+  // Distinguish raw compressed payload ratio vs net slab ratio (incl. 12-class physical backing-page rounding)
+  const payloadReductionPct =
+    summary.orig_data_bytes > 0
+      ? Math.max(0, (1 - summary.compr_data_bytes / summary.orig_data_bytes) * 100)
+      : 0;
+  const netSlabRatio =
+    summary.mem_used_total > 0 && summary.orig_data_bytes > 0
+      ? summary.orig_data_bytes / summary.mem_used_total
+      : summary.compression_ratio;
 
   const hasV2Metrics =
     summary.pages_zstd > 0 ||
@@ -63,55 +74,53 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
           </div>
         </div>
 
-        {/* 2. Compressed RAM Used */}
+        {/* 2. Physical Slab RAM Used */}
         <div className="rounded-xl border border-slate-800/90 bg-[#0b1220] p-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>Compressed RAM Used</span>
+            <span>Net Slab RAM Used</span>
             <Database className="w-4 h-4 text-emerald-400 shrink-0" />
           </div>
           <div className="mt-2">
             <div className="text-xl font-bold font-mono text-emerald-300 tracking-tight">
               {formatBytes(summary.mem_used_total)}
             </div>
-            <div className="mt-1 text-[11px] font-mono text-slate-400 truncate">
-              Payload {formatBytes(summary.compr_data_bytes)} / {formatBytes(summary.orig_data_bytes)} orig
+            <div className="mt-1 text-[11px] font-mono text-slate-400 truncate" title="Compressed payload vs logical original bytes">
+              Payload {formatBytes(summary.compr_data_bytes)} / {formatBytes(summary.orig_data_bytes)}
             </div>
           </div>
         </div>
 
-        {/* 3. Effective Compression Ratio */}
+        {/* 3. Payload Compression Ratio */}
         <div className="rounded-xl border border-slate-800/90 bg-[#0b1220] p-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>Compression Ratio</span>
+            <span>Payload Ratio</span>
             <Cpu className="w-4 h-4 text-cyan-400 shrink-0" />
           </div>
           <div className="mt-2">
             <div className="text-xl font-bold font-mono text-cyan-300 tracking-tight">
               {summary.compression_ratio.toFixed(2)}x
             </div>
-            <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-violet-400 rounded-full"
-                style={{
-                  width: `${Math.min(100, Math.max(12, (summary.compression_ratio / 5) * 100))}%`,
-                }}
-              />
+            <div className="mt-1 text-[10px] font-mono text-slate-400">
+              {payloadReductionPct.toFixed(1)}% payload · {netSlabRatio.toFixed(2)}x net slab
             </div>
           </div>
         </div>
 
-        {/* 4. RAM Saved (%) */}
+        {/* 4. Net Slab RAM Saved (%) */}
         <div className="rounded-xl border border-slate-800/90 bg-[#0b1220] p-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs font-medium text-slate-400">
-            <span>Physical RAM Saved</span>
+            <span>Net Slab RAM Saved</span>
             <TrendingDown className="w-4 h-4 text-emerald-400 shrink-0" />
           </div>
           <div className="mt-2">
             <div className="text-xl font-bold font-mono text-emerald-400 tracking-tight">
-              {summary.ram_saved_pct.toFixed(1)}%
+              {summary.ram_saved_pct.toFixed(2)}%
             </div>
-            <div className="mt-1 text-[11px] font-mono text-slate-400">
-              {formatBytes(bytesSaved)} DRAM reclaimed
+            <div
+              className="mt-1 text-[10px] font-mono text-slate-400 leading-tight"
+              title="Includes fixed 12-class zero-malloc slab rounding and uncompressed raw fallback pages"
+            >
+              {formatBytes(bytesSaved)} reclaimed (incl. 12-class slab &amp; {summary.pages_raw} raw)
             </div>
           </div>
         </div>
@@ -222,113 +231,109 @@ export const KpiSummaryStrip: React.FC<KpiSummaryStripProps> = ({ summary }) => 
         </div>
       </div>
 
-      {/* v2 Architecture Capabilities Strip: Dual-Tier Zstd + <100 us CoW Snapshot + Mounted QNX6 FS */}
+      {/* RTOS Architecture, Live QNX6 Mount & Security Hardening Proof Strip */}
       {hasV2Metrics && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          {/* Zero-Malloc Pre-Allocated Slab Arena */}
-          <div className="rounded-xl border border-sky-500/35 bg-sky-950/15 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Database className="w-4 h-4 text-sky-400 shrink-0" />
-              <div>
-                <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
-                  <span>Zero-Malloc Slab Arena</span>
-                  <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+          {/* 1. Zero-Malloc Pre-Allocated Slab Arena + Static Resmgr */}
+          <div className="rounded-xl border border-sky-500/35 bg-sky-950/15 px-3.5 py-3 flex items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Database className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-100 flex flex-wrap items-center gap-1.5">
+                  <span>Zero-Malloc Slab</span>
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 leading-none">
                     malloc={summary.runtime_malloc_calls ?? 0}
                   </span>
                 </div>
-                <div className="text-[11px] font-mono text-slate-400">
-                  12 classes (128..4096 B) · 50k churn 0 B heap delta
+                <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                  POOL_FLAG_RESERVE · 64 static OCBs · 50k churn 0 B delta
                 </div>
               </div>
             </div>
             <div className="text-right font-mono shrink-0">
-              <div className="text-sm font-bold text-sky-300">
+              <div className="text-xs font-bold text-sky-300">
                 {summary.slab_used_bytes !== undefined && summary.slab_arena_bytes !== undefined
                   ? `${formatBytes(summary.slab_used_bytes)} / ${formatBytes(summary.slab_arena_bytes, 0)}`
                   : formatBytes(summary.mem_used_total)}
               </div>
-              <div className="text-[11px] text-slate-400">
-                Pre-allocated mmap arena
-              </div>
+              <div className="text-[10px] text-slate-400">12 classes (128..4096 B)</div>
             </div>
           </div>
 
-          {/* Idle Zstd Compactor */}
-          <div className="rounded-xl border border-violet-500/30 bg-violet-950/15 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Sparkles className="w-4 h-4 text-violet-400 shrink-0" />
-              <div>
+          {/* 2. Priority-Aware Direct Clients + Idle Zstd */}
+          <div className="rounded-xl border border-violet-500/30 bg-violet-950/15 px-3.5 py-3 flex items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Sparkles className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-100">
-                  Priority-Aware Compression (Direct /dev/zram0 Clients)
+                  Direct /dev/zram0 Tiers
                 </div>
-                <div className="text-[11px] font-mono text-slate-400">
-                  Direct /dev/zram0 prio &ge; 15 RT LZ4 · prio 8 idle Zstd-L3
+                <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                  prio &ge; 15 RT LZ4 · prio 8 CoW-safe Zstd-L3
                 </div>
               </div>
             </div>
             <div className="text-right font-mono shrink-0">
-              <div className="text-sm font-bold text-violet-300">
-                {summary.pages_zstd.toLocaleString()} Zstd pages
+              <div className="text-xs font-bold text-violet-300">
+                {summary.pages_zstd.toLocaleString()} Zstd pg
               </div>
-              <div className="text-[11px] text-slate-400">
-                {(summary.bg_compactions ?? summary.pages_zstd).toLocaleString()} bg compactions
+              <div className="text-[10px] text-slate-400">
+                {(summary.bg_compactions ?? summary.pages_zstd).toLocaleString()} compactions
               </div>
             </div>
           </div>
 
-          {/* Sub-100 us CoW Snapshot */}
-          <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Camera className="w-4 h-4 text-cyan-400 shrink-0" />
-              <div>
-                <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                  <span>Zero-Copy CoW Snapshot</span>
+          {/* 3. Sub-100 us CoW Snapshot + procmgr_ability Lockdown */}
+          <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 px-3.5 py-3 flex items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Camera className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-100 flex flex-wrap items-center gap-1.5">
+                  <span>CoW Snapshot</span>
                   {summary.snapshot_latency_us !== undefined && summary.snapshot_latency_us < 100 && (
-                    <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 leading-none">
                       &lt;100 µs
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] font-mono text-slate-400">
-                  DCMD_ZRAM_SNAPSHOT &rarr; /dev/zram0.snap (QNX 8.0 QEMU + KVM)
+                <div className="text-[10px] font-mono text-slate-400 mt-0.5 flex items-center gap-1">
+                  <Lock className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                  <span>procmgr_ability() locked · slog2</span>
                 </div>
               </div>
             </div>
             <div className="text-right font-mono shrink-0">
-              <div className="text-sm font-bold text-cyan-300">
+              <div className="text-xs font-bold text-cyan-300">
                 {summary.snapshot_latency_us !== undefined
                   ? `${summary.snapshot_latency_us.toFixed(1)} µs`
                   : 'Ready'}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[10px] text-slate-400">
                 {(summary.snapshot_cow_faults ?? 0).toLocaleString()} CoW faults
               </div>
             </div>
           </div>
 
-          {/* Mounted QNX6 Power-Safe Filesystem */}
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <FolderCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              <div>
+          {/* 4. Mounted QNX6 Power-Safe Filesystem (/mnt/zram) */}
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/15 px-3.5 py-3 flex items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <FolderCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-100">
-                  Power-Safe QNX6 Filesystem (/mnt/zram)
+                  QNX6 Mount (/mnt/zram)
                 </div>
-                <div className="text-[11px] font-mono text-slate-400">
-                  devb-loopback + fs-qnx6.so (blksz=4096, denyno)
+                <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                  devb-loopback + fs-qnx6 · 0 EBUSY
                 </div>
               </div>
             </div>
-            <div className="shrink-0">
-              <span
-                className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold font-mono border ${
-                  summary.qnx6_mount_verified !== false
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                    : 'bg-slate-800 text-slate-300 border-slate-700'
-                }`}
-              >
-                {summary.qnx6_mount_verified ? 'MOUNT VERIFIED' : 'POSIX READY'}
-              </span>
+            <div className="text-right font-mono shrink-0">
+              <div className="text-xs font-bold text-emerald-300">
+                {summary.qnx6_mount_verified ? '7.82x · 83.71%' : 'POSIX READY'}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                {summary.qnx6_mount_verified ? '3.22 MiB → 537 KiB' : 'blksz=4096 denyno'}
+              </div>
             </div>
           </div>
         </div>

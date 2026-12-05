@@ -202,9 +202,12 @@ export const RtIsolationComparison: React.FC<RtIsolationComparisonProps> = ({ da
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
                 <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
-                  <div className="text-slate-400">Core-0 Writes</div>
+                  <div className="text-slate-400">Core-0 R / W Ops</div>
                   <div className="text-sm font-bold text-slate-100">
-                    {stats.write_ops.toLocaleString()}
+                    {stats.write_ops.toLocaleString()} W
+                  </div>
+                  <div className="text-[10px] text-emerald-300">
+                    {stats.read_ops.toLocaleString()} R ops
                   </div>
                 </div>
                 <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
