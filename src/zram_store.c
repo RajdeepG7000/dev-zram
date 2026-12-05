@@ -3,7 +3,7 @@
  *
  * Features:
  *  - 64-bit fast zero-page deduplication (0 bytes allocated for zero pages)
- *  - Deterministic LZ4 fast path with raw 4 KiB fallback (>= 4032 B)
+ *  - Canonical SDK liblz4 fast path with raw 4 KiB fallback (>= 4032 B)
  *  - Lock-dropped optimistic background Zstd (level 3) cold-page compaction
  *    when Zstd saves >= 64 B per 4 KiB page (ZRAM_PAGE_ZSTD = 4)
  *  - Sub-100 us zero-payload-copy Copy-on-Write (CoW) snapshots via refcounted
@@ -33,7 +33,8 @@
 #include <string.h>
 #include <time.h>
 
-#define ZRAM_ZSTD_LEVEL 3
+#define ZRAM_ZSTD_LEVEL      3
+#define ZRAM_LZ4_SCRATCH_CAP 4160U /* >= LZ4_compressBound(4096) for fast path */
 
 /* Immutable refcounted payload shared across live slots and CoW snapshots */
 typedef struct zram_blob {
@@ -79,6 +80,7 @@ struct zram_store {
     uint64_t        snapshot_latency_us;
     uint64_t        snapshot_generation;
 
+    atomic_uint_fast64_t last_fg_write_ns;
     atomic_uint_fast64_t read_ops;
     atomic_uint_fast64_t write_ops;
     atomic_uint_fast64_t discard_ops;
@@ -128,10 +130,6 @@ static inline void zram_blob_retain(zram_blob_t *b)
     }
 }
 
-/*
- * Release one reference to `b`. If this was the final reference, subtract its
- * physical footprint from `mem_used_total` and free the heap allocation.
- */
 static void zram_blob_release(zram_store_t *store, zram_blob_t *b, bool acct_already_locked)
 {
     if (b == NULL) {
@@ -237,6 +235,7 @@ int zram_store_create(uint64_t disksize_bytes, uint64_t mem_limit_bytes,
         initialized_stripes++;
     }
 
+    atomic_init(&st->last_fg_write_ns, 0ULL);
     atomic_init(&st->read_ops, 0ULL);
     atomic_init(&st->write_ops, 0ULL);
     atomic_init(&st->discard_ops, 0ULL);
@@ -387,11 +386,11 @@ static int zram_commit_full_page(zram_store_t *store, zram_slot_t *slot,
     zram_blob_t *new_blob = NULL;
 
     if (!zram_page_is_zero_aligned(aligned_page)) {
-        uint8_t comp_tmp[ZRAM_RAW_FALLBACK_BYTES];
+        uint8_t comp_tmp[ZRAM_LZ4_SCRATCH_CAP];
         int csize = zram_lz4_compress((const uint8_t *)aligned_page,
                                       ZRAM_PAGE_SIZE,
                                       comp_tmp,
-                                      ZRAM_RAW_FALLBACK_BYTES - 1U);
+                                      sizeof(comp_tmp));
         if (csize > 0 && (unsigned)csize < ZRAM_RAW_FALLBACK_BYTES) {
             new_state = ZRAM_PAGE_COMPRESSED;
             new_size = (uint16_t)csize;
@@ -565,7 +564,7 @@ int zram_store_read(zram_store_t *store, uint64_t offset,
 int zram_store_read_snapshot(zram_store_t *store, uint64_t offset,
                              void *buf, size_t len, size_t *bytes_read_out)
 {
-    return zram_read_table(store, true, offset, buf, len, bytes_read_out);
+    return zram_read_table(store, true, offset, len == 0U ? buf : buf, len, bytes_read_out);
 }
 
 int zram_store_write_prio(zram_store_t *store, uint64_t offset,
@@ -595,6 +594,7 @@ int zram_store_write_prio(zram_store_t *store, uint64_t offset,
     size_t rem = to_write;
     size_t done = 0U;
     uint64_t now_ns = store_monotonic_ns();
+    atomic_store_explicit(&store->last_fg_write_ns, now_ns, memory_order_relaxed);
     uint64_t aligned_page[ZRAM_PAGE_SIZE / sizeof(uint64_t)];
 
     while (rem > 0U) {
@@ -832,6 +832,17 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         return EINVAL;
     }
 
+    uint64_t now_ns = store_monotonic_ns();
+    if (min_age_ns > 0ULL) {
+        uint64_t last_wr = atomic_load_explicit(&store->last_fg_write_ns,
+                                                memory_order_relaxed);
+        if (last_wr > 0ULL && now_ns > last_wr &&
+            (now_ns - last_wr) < (min_age_ns / 2ULL)) {
+            /* Foreground writer is actively streaming; stay idle */
+            return 0;
+        }
+    }
+
     uint64_t total = store->pages_total;
     if (max_pages == 0U || (uint64_t)max_pages > total) {
         max_pages = (uint32_t)total;
@@ -841,7 +852,6 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
     uint32_t cursor = store->compact_cursor;
     pthread_mutex_unlock(&store->acct_lock);
 
-    uint64_t now_ns = store_monotonic_ns();
     uint32_t compacted = 0U;
     uint8_t raw_page[ZRAM_PAGE_SIZE];
     uint8_t zstd_buf[ZRAM_RAW_FALLBACK_BYTES];
@@ -866,8 +876,6 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         zram_blob_t *lz4_blob = slot->blob;
         uint16_t lz4_size = slot->size;
         zram_blob_retain(lz4_blob);
-        /* Drop stripe lock BEFORE running ZSTD_compress so Priority-25 RT
-         * writers never block on background compaction! */
         pthread_mutex_unlock(stripe);
 
         int dec = zram_lz4_decompress(lz4_blob->payload, lz4_blob->size,
@@ -918,7 +926,6 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
                     slot->state = ZRAM_PAGE_ZSTD;
                     zblob = NULL;
 
-                    /* Release old slot ref */
                     zram_blob_release(store, lz4_blob, false);
                     atomic_fetch_add_explicit(&store->bg_compactions, 1ULL,
                                               memory_order_relaxed);
@@ -933,7 +940,6 @@ int zram_store_compact_zstd(zram_store_t *store, uint32_t max_pages,
         pthread_mutex_unlock(stripe);
 
         free(zblob);
-        /* Release temporary compactor ref */
         zram_blob_release(store, lz4_blob, false);
     }
 
@@ -978,6 +984,7 @@ int zram_store_reset(zram_store_t *store)
     store->snapshot_active = false;
     store->snapshot_latency_us = 0ULL;
 
+    atomic_store_explicit(&store->last_fg_write_ns, 0ULL, memory_order_relaxed);
     atomic_store_explicit(&store->read_ops, 0ULL, memory_order_relaxed);
     atomic_store_explicit(&store->write_ops, 0ULL, memory_order_relaxed);
     atomic_store_explicit(&store->discard_ops, 0ULL, memory_order_relaxed);

@@ -2,16 +2,20 @@
  * zram_bench.c - QNX OS 8.0 Target Benchmark & Byte-Exact Integrity Suite v2
  * for dev-zram (/dev/zram0 + /dev/zram0.snap + /dev/zram0.stats).
  *
- * Exercises:
- *  1. 512B boot probe + 128 KiB scatter-gather (>64 KiB resmgr_msgread/write)
- *  2. Hard mem_limit enforcement (DCMD_ZRAM_SET_MEMLIMIT -> ENOSPC + failed_writes)
- *  3. Unaligned cross-page Read-Modify-Write (RMW) pread/pwrite verification
- *  4. 4-thread concurrent pread/pwrite stress with CRC32 verification
- *  5. 6 embedded QNX workload profiles (zero_bss, can_telemetry, qnx_slog2,
- *     elf_binary, random_entropy, robot_episode) with p50/p99 latency & MB/s
- *  6. Priority-8 idle Zstd compaction (--bg-zstd -> ZRAM_PAGE_ZSTD) +
- *     <100 us zero-copy CoW Snapshot (DCMD_ZRAM_SNAPSHOT -> /dev/zram0.snap)
- *     byte-exact immutability verification after live mutation
+ * Modes:
+ *  1. Default Synthetic Unit & Stress Mode:
+ *     zram-bench --device /dev/zram0 --json /tmp/zram_bench_report.json
+ *     Exercises 512B/128KiB loopback I/O, ENOSPC mem_limit, unaligned RMW,
+ *     4-thread concurrent stress, 6 synthetic profiles, Zstd compaction, and
+ *     <100 us CoW snapshots.
+ *
+ *  2. Real-Data Corpus Benchmark Mode (--files <dir>):
+ *     zram-bench --device /dev/zram0 --files /tmp/real_bench_data \
+ *                --json /tmp/real_data_report.json
+ *     Reads <dir>/manifest.tsv (or scans <dir>), writes each real file into
+ *     /dev/zram0 in 4 KiB blocks, verifies IEEE CRC32 on both LZ4 and Zstd
+ *     tiers, and emits exact ratios both WITH and WITHOUT zero pages per file,
+ *     per category, and overall.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -22,7 +26,9 @@
 
 #include "zram_protocol.h"
 
+#include <ctype.h>
 #include <devctl.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
@@ -34,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -44,6 +51,9 @@
 #define CONCURRENT_THREADS   4U
 #define PAGES_PER_THREAD     128U
 #define OPS_PER_THREAD       512U
+#define MAX_BENCH_FILES      128U
+#define MAX_CATEGORIES       32U
+#define ENV_LABEL_QNX_QEMU   "Measured on QNX 8.0 QEMU + KVM"
 
 typedef struct profile_result {
     const char *name;
@@ -59,6 +69,48 @@ typedef struct profile_result {
     double      p99_read_us;
     bool        verified;
 } profile_result_t;
+
+typedef struct real_file_entry {
+    char     relpath[256];
+    char     name[128];
+    char     category[64];
+    char     data_source[128];
+    char     license[96];
+    char     description[256];
+    uint64_t orig_bytes;
+    uint64_t non_zero_bytes;
+    uint64_t pages_total;
+    uint64_t zero_pages;
+    uint64_t non_zero_pages;
+    uint64_t pages_compressed;
+    uint64_t pages_zstd;
+    uint64_t pages_raw;
+    uint64_t lz4_stored_bytes;
+    uint64_t zstd_stored_bytes;
+    double   lz4_ratio_with_zeros;
+    double   lz4_ratio_without_zeros;
+    double   zstd_ratio_with_zeros;
+    double   zstd_ratio_without_zeros;
+    double   write_mbps;
+    double   read_mbps;
+    double   p50_write_us;
+    double   p99_write_us;
+    double   p50_read_us;
+    double   p99_read_us;
+    uint32_t crc32;
+    bool     verified;
+} real_file_entry_t;
+
+typedef struct category_agg {
+    char     category[64];
+    uint32_t files_count;
+    uint64_t orig_bytes;
+    uint64_t non_zero_bytes;
+    uint64_t zero_pages;
+    uint64_t non_zero_pages;
+    uint64_t lz4_stored_bytes;
+    uint64_t zstd_stored_bytes;
+} category_agg_t;
 
 static uint32_t crc32_table[256];
 static bool crc32_ready = false;
@@ -130,16 +182,48 @@ static double percentile_sorted(const double *sorted, size_t n, double pct)
     return sorted[lo] * (1.0 - frac) + sorted[hi] * frac;
 }
 
-/* Generate deterministic realistic 4 KiB page for each of the 6 QNX profiles */
+static double safe_ratio_with_zeros(uint64_t orig_bytes, uint64_t stored_bytes)
+{
+    if (orig_bytes == 0ULL) {
+        return 1.0;
+    }
+    if (stored_bytes == 0ULL) {
+        return (double)ZRAM_PAGE_SIZE;
+    }
+    return (double)orig_bytes / (double)stored_bytes;
+}
+
+static double safe_ratio_without_zeros(uint64_t non_zero_bytes, uint64_t stored_bytes)
+{
+    if (non_zero_bytes == 0ULL) {
+        return 1.0;
+    }
+    if (stored_bytes == 0ULL) {
+        return (double)ZRAM_PAGE_SIZE;
+    }
+    return (double)non_zero_bytes / (double)stored_bytes;
+}
+
+static bool chunk_is_all_zero(const uint8_t *p, size_t len)
+{
+    for (size_t i = 0; i < len; ++i) {
+        if (p[i] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Generate deterministic synthetic 4 KiB page for unit & stress testing */
 static void generate_profile_page(int profile_id, uint32_t page_idx,
                                   uint8_t out[ZRAM_PAGE_SIZE])
 {
     switch (profile_id) {
-    case 0: /* zero_bss: zero-initialized .bss / shared memory pages */
+    case 0:
         memset(out, 0, ZRAM_PAGE_SIZE);
         break;
 
-    case 1: { /* can_telemetry: 64-byte CAN-FD automotive sensor frames */
+    case 1: {
         memset(out, 0, ZRAM_PAGE_SIZE);
         for (size_t off = 0; off < ZRAM_PAGE_SIZE; off += 64U) {
             uint8_t *f = out + off;
@@ -167,7 +251,7 @@ static void generate_profile_page(int profile_id, uint32_t page_idx,
         break;
     }
 
-    case 2: { /* qnx_slog2: QNX 8.0 slog2info structured system log lines */
+    case 2: {
         size_t pos = 0U;
         uint32_t line = 0U;
         static const char *subsys[4] = {
@@ -197,7 +281,7 @@ static void generate_profile_page(int profile_id, uint32_t page_idx,
         break;
     }
 
-    case 3: { /* elf_binary: Embedded AArch64/x86_64 ELF code + rodata + symtab */
+    case 3: {
         uint64_t rng = 0x454C463634514E58ULL ^ ((uint64_t)page_idx * 0x10003ULL);
         static const uint8_t prologues[4][8] = {
             { 0xFD, 0x7B, 0xBF, 0xA9, 0xFD, 0x03, 0x00, 0x91 },
@@ -218,13 +302,13 @@ static void generate_profile_page(int profile_id, uint32_t page_idx,
         break;
     }
 
-    case 5: { /* robot_episode: Physical AI 500 Hz 6-DOF arm flight-recorder frames */
+    case 5: {
         memset(out, 0, ZRAM_PAGE_SIZE);
         for (size_t off = 0; off < ZRAM_PAGE_SIZE; off += 256U) {
             uint8_t *rec = out + off;
             uint32_t step = page_idx * 16U + (uint32_t)(off / 256U);
-            uint32_t magic = 0x514E5841U; /* 'QNXA' */
-            uint64_t t_us = (uint64_t)step * 2000ULL; /* 500 Hz = 2000 us */
+            uint32_t magic = 0x514E5841U;
+            uint64_t t_us = (uint64_t)step * 2000ULL;
             int32_t q_mrad[6];
             int32_t dq_mrad_s[6];
             int32_t tau_mnm[6];
@@ -250,7 +334,7 @@ static void generate_profile_page(int profile_id, uint32_t page_idx,
         break;
     }
 
-    default: { /* random_entropy: high-entropy encrypted / RNG stream */
+    default: {
         uint64_t rng = 0xD1B54A32D192ED03ULL ^
                        ((uint64_t)(page_idx + 1U) * 0x9E3779B97F4A7C15ULL);
         for (size_t off = 0; off < ZRAM_PAGE_SIZE; off += sizeof(uint64_t)) {
@@ -281,10 +365,588 @@ static void json_escape_print(FILE *fp, const char *s)
     fputc('"', fp);
 }
 
-/* Phase 0: Verify 512-byte boot probe & >64 KiB large transfer (Upgrade 1) */
+static void copy_str(char *dst, size_t cap, const char *src)
+{
+    if (cap == 0U) {
+        return;
+    }
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    (void)snprintf(dst, cap, "%s", src);
+}
+
+static void trim_crlf(char *s)
+{
+    size_t n = strlen(s);
+    while (n > 0U && (s[n - 1U] == '\n' || s[n - 1U] == '\r')) {
+        s[--n] = '\0';
+    }
+}
+
+static const char *basename_of(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return (slash != NULL) ? (slash + 1) : path;
+}
+
+static void infer_category_from_name(const char *fname, char *cat, size_t cap)
+{
+    if (strstr(fname, "slog") != NULL || strstr(fname, "log") != NULL) {
+        copy_str(cat, cap, "qnx_system_logs");
+    } else if (strstr(fname, ".kev") != NULL || strstr(fname, "trace") != NULL) {
+        copy_str(cat, cap, "qnx_kernel_traces");
+    } else if (strstr(fname, "core") != NULL || strstr(fname, "elf") != NULL ||
+               strstr(fname, "bin") != NULL) {
+        copy_str(cat, cap, "qnx_binaries_coredumps");
+    } else if (strstr(fname, "can") != NULL || strstr(fname, "comma") != NULL) {
+        copy_str(cat, cap, "automotive_can");
+    } else if (strstr(fname, "lerobot") != NULL) {
+        copy_str(cat, cap, "robotics_lerobot");
+    } else if (strstr(fname, "sim") != NULL || strstr(fname, "episode") != NULL) {
+        copy_str(cat, cap, "simulated_episode");
+    } else if (strstr(fname, ".png") != NULL || strstr(fname, ".jpg") != NULL ||
+               strstr(fname, "media") != NULL) {
+        copy_str(cat, cap, "control_media");
+    } else {
+        copy_str(cat, cap, "other_real_data");
+    }
+}
+
+static size_t load_corpus_entries(const char *dir_path,
+                                  real_file_entry_t *entries,
+                                  size_t max_entries)
+{
+    char manifest_path[512];
+    (void)snprintf(manifest_path, sizeof(manifest_path),
+                   "%s/manifest.tsv", dir_path);
+
+    size_t count = 0U;
+    FILE *mfp = fopen(manifest_path, "r");
+    if (mfp != NULL) {
+        char line[1024];
+        while (count < max_entries && fgets(line, sizeof(line), mfp) != NULL) {
+            trim_crlf(line);
+            char *p = line;
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+            if (*p == '\0' || *p == '#') {
+                continue;
+            }
+
+            char *cols[5] = { NULL, NULL, NULL, NULL, NULL };
+            int ncol = 0;
+            char *tok = p;
+            while (ncol < 5 && tok != NULL) {
+                char *tab = strchr(tok, '\t');
+                if (tab != NULL) {
+                    *tab = '\0';
+                    cols[ncol++] = tok;
+                    tok = tab + 1;
+                } else {
+                    cols[ncol++] = tok;
+                    tok = NULL;
+                }
+            }
+
+            if (ncol >= 1 &&
+                (strcmp(cols[0], "relpath") == 0 ||
+                 strcmp(cols[0], "file") == 0 ||
+                 strcmp(cols[0], "path") == 0)) {
+                continue;
+            }
+
+            real_file_entry_t *e = &entries[count];
+            memset(e, 0, sizeof(*e));
+            copy_str(e->relpath, sizeof(e->relpath), cols[0]);
+            copy_str(e->name, sizeof(e->name), basename_of(cols[0]));
+            if (ncol >= 2 && cols[1][0] != '\0') {
+                copy_str(e->category, sizeof(e->category), cols[1]);
+            } else {
+                infer_category_from_name(e->name, e->category, sizeof(e->category));
+            }
+            copy_str(e->data_source, sizeof(e->data_source),
+                     (ncol >= 3 && cols[2][0] != '\0') ? cols[2] : "real_capture");
+            copy_str(e->license, sizeof(e->license),
+                     (ncol >= 4 && cols[3][0] != '\0') ? cols[3] : "See dataset_attributions.json");
+            copy_str(e->description, sizeof(e->description),
+                     (ncol >= 5 && cols[4][0] != '\0') ? cols[4] : e->name);
+            count++;
+        }
+        (void)fclose(mfp);
+        return count;
+    }
+
+    DIR *dp = opendir(dir_path);
+    if (dp == NULL) {
+        return 0U;
+    }
+    struct dirent *de = NULL;
+    while (count < max_entries && (de = readdir(dp)) != NULL) {
+        if (de->d_name[0] == '.' || strcmp(de->d_name, "manifest.tsv") == 0) {
+            continue;
+        }
+        char full[512];
+        (void)snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+            continue;
+        }
+        real_file_entry_t *e = &entries[count];
+        memset(e, 0, sizeof(*e));
+        copy_str(e->relpath, sizeof(e->relpath), de->d_name);
+        copy_str(e->name, sizeof(e->name), de->d_name);
+        infer_category_from_name(e->name, e->category, sizeof(e->category));
+        copy_str(e->data_source, sizeof(e->data_source), "directory_scan");
+        copy_str(e->license, sizeof(e->license), "Local QNX / Verified Dataset");
+        copy_str(e->description, sizeof(e->description), e->name);
+        count++;
+    }
+    (void)closedir(dp);
+    return count;
+}
+
+static bool bench_single_real_file(int zram_fd, uint64_t disksize_bytes,
+                                   const char *dir_path, real_file_entry_t *e)
+{
+    char full_path[640];
+    if (e->relpath[0] == '/') {
+        copy_str(full_path, sizeof(full_path), e->relpath);
+    } else {
+        (void)snprintf(full_path, sizeof(full_path), "%s/%s", dir_path, e->relpath);
+    }
+
+    int ffd = open(full_path, O_RDONLY);
+    if (ffd < 0) {
+        fprintf(stderr, "zram-bench: cannot open corpus file %s: %s\n",
+                full_path, strerror(errno));
+        return false;
+    }
+
+    struct stat fst;
+    if (fstat(ffd, &fst) != 0 || fst.st_size <= 0) {
+        fprintf(stderr, "zram-bench: empty or invalid file %s\n", full_path);
+        (void)close(ffd);
+        return false;
+    }
+
+    size_t orig_len = (size_t)fst.st_size;
+    if ((uint64_t)orig_len > disksize_bytes) {
+        orig_len = (size_t)disksize_bytes;
+    }
+
+    uint8_t *file_buf = malloc(orig_len);
+    uint8_t *read_buf = malloc(orig_len);
+    size_t num_chunks = (orig_len + ZRAM_PAGE_SIZE - 1U) / ZRAM_PAGE_SIZE;
+    double *w_lat = calloc(num_chunks, sizeof(double));
+    double *r_lat = calloc(num_chunks, sizeof(double));
+
+    if (file_buf == NULL || read_buf == NULL || w_lat == NULL || r_lat == NULL) {
+        (void)close(ffd);
+        free(file_buf);
+        free(read_buf);
+        free(w_lat);
+        free(r_lat);
+        return false;
+    }
+
+    size_t got_total = 0U;
+    while (got_total < orig_len) {
+        ssize_t r = read(ffd, file_buf + got_total, orig_len - got_total);
+        if (r <= 0) {
+            break;
+        }
+        got_total += (size_t)r;
+    }
+    (void)close(ffd);
+
+    if (got_total == 0U) {
+        free(file_buf);
+        free(read_buf);
+        free(w_lat);
+        free(r_lat);
+        return false;
+    }
+    orig_len = got_total;
+    num_chunks = (orig_len + ZRAM_PAGE_SIZE - 1U) / ZRAM_PAGE_SIZE;
+
+    e->orig_bytes = (uint64_t)orig_len;
+    e->pages_total = (uint64_t)num_chunks;
+    e->crc32 = crc32_compute(file_buf, orig_len);
+
+    uint64_t zero_pages = 0ULL;
+    uint64_t zero_bytes = 0ULL;
+    for (size_t c = 0U; c < num_chunks; ++c) {
+        size_t off = c * ZRAM_PAGE_SIZE;
+        size_t clen = (orig_len - off < ZRAM_PAGE_SIZE)
+                    ? (orig_len - off) : ZRAM_PAGE_SIZE;
+        if (chunk_is_all_zero(file_buf + off, clen)) {
+            zero_pages++;
+            zero_bytes += (uint64_t)clen;
+        }
+    }
+    e->zero_pages = zero_pages;
+    e->non_zero_pages = (uint64_t)num_chunks - zero_pages;
+    e->non_zero_bytes = (uint64_t)orig_len - zero_bytes;
+
+    if (devctl(zram_fd, DCMD_ZRAM_RESET, NULL, 0, NULL) != EOK) {
+        free(file_buf);
+        free(read_buf);
+        free(w_lat);
+        free(r_lat);
+        return false;
+    }
+
+    /* 1. Write file in 4 KiB blocks -> measure pure LZ4 tier */
+    uint64_t w_start = monotonic_ns();
+    for (size_t c = 0U; c < num_chunks; ++c) {
+        size_t off = c * ZRAM_PAGE_SIZE;
+        size_t clen = (orig_len - off < ZRAM_PAGE_SIZE)
+                    ? (orig_len - off) : ZRAM_PAGE_SIZE;
+        uint64_t t0 = monotonic_ns();
+        ssize_t wr = pwrite(zram_fd, file_buf + off, clen, (off_t)off);
+        uint64_t t1 = monotonic_ns();
+        if (wr != (ssize_t)clen) {
+            fprintf(stderr, "zram-bench: pwrite failed on %s at off=%zu: %s\n",
+                    e->relpath, off, strerror(errno));
+            free(file_buf);
+            free(read_buf);
+            free(w_lat);
+            free(r_lat);
+            return false;
+        }
+        w_lat[c] = (double)(t1 - t0) / 1000.0;
+    }
+    uint64_t w_total_ns = monotonic_ns() - w_start;
+
+    zram_stats_t lz4_st;
+    memset(&lz4_st, 0, sizeof(lz4_st));
+    if (devctl(zram_fd, DCMD_ZRAM_GET_STATS, &lz4_st, sizeof(lz4_st), NULL) != EOK) {
+        free(file_buf);
+        free(read_buf);
+        free(w_lat);
+        free(r_lat);
+        return false;
+    }
+
+    e->lz4_stored_bytes = lz4_st.compr_data_bytes;
+    e->pages_compressed = lz4_st.pages_compressed;
+    e->pages_raw        = lz4_st.pages_raw;
+
+    /* 2. Read back full file in 4 KiB blocks & verify IEEE CRC32 */
+    uint64_t r_start = monotonic_ns();
+    for (size_t c = 0U; c < num_chunks; ++c) {
+        size_t off = c * ZRAM_PAGE_SIZE;
+        size_t clen = (orig_len - off < ZRAM_PAGE_SIZE)
+                    ? (orig_len - off) : ZRAM_PAGE_SIZE;
+        uint64_t t0 = monotonic_ns();
+        ssize_t rd = pread(zram_fd, read_buf + off, clen, (off_t)off);
+        uint64_t t1 = monotonic_ns();
+        if (rd != (ssize_t)clen) {
+            free(file_buf);
+            free(read_buf);
+            free(w_lat);
+            free(r_lat);
+            return false;
+        }
+        r_lat[c] = (double)(t1 - t0) / 1000.0;
+    }
+    uint64_t r_total_ns = monotonic_ns() - r_start;
+
+    bool lz4_ok = (crc32_compute(read_buf, orig_len) == e->crc32) &&
+                  (memcmp(file_buf, read_buf, orig_len) == 0);
+
+    /* 3. Compact eligible LZ4 pages to Zstd tier & verify CRC32 again */
+    uint32_t compacted = 0U;
+    (void)devctl(zram_fd, DCMD_ZRAM_COMPACT, &compacted, sizeof(compacted), NULL);
+
+    zram_stats_t zstd_st;
+    memset(&zstd_st, 0, sizeof(zstd_st));
+    (void)devctl(zram_fd, DCMD_ZRAM_GET_STATS, &zstd_st, sizeof(zstd_st), NULL);
+    e->zstd_stored_bytes = zstd_st.compr_data_bytes;
+    e->pages_zstd        = zstd_st.pages_zstd;
+
+    memset(read_buf, 0, orig_len);
+    bool zstd_ok = true;
+    for (size_t c = 0U; c < num_chunks; ++c) {
+        size_t off = c * ZRAM_PAGE_SIZE;
+        size_t clen = (orig_len - off < ZRAM_PAGE_SIZE)
+                    ? (orig_len - off) : ZRAM_PAGE_SIZE;
+        if (pread(zram_fd, read_buf + off, clen, (off_t)off) != (ssize_t)clen) {
+            zstd_ok = false;
+            break;
+        }
+    }
+    zstd_ok = zstd_ok && (crc32_compute(read_buf, orig_len) == e->crc32);
+    e->verified = lz4_ok && zstd_ok;
+
+    e->lz4_ratio_with_zeros     = safe_ratio_with_zeros(e->orig_bytes, e->lz4_stored_bytes);
+    e->lz4_ratio_without_zeros  = safe_ratio_without_zeros(e->non_zero_bytes, e->lz4_stored_bytes);
+    e->zstd_ratio_with_zeros    = safe_ratio_with_zeros(e->orig_bytes, e->zstd_stored_bytes);
+    e->zstd_ratio_without_zeros = safe_ratio_without_zeros(e->non_zero_bytes, e->zstd_stored_bytes);
+
+    qsort(w_lat, num_chunks, sizeof(double), cmp_double);
+    qsort(r_lat, num_chunks, sizeof(double), cmp_double);
+
+    double mb = (double)orig_len / (1024.0 * 1024.0);
+    e->write_mbps   = (w_total_ns > 0ULL) ? (mb / ((double)w_total_ns / 1e9)) : 0.0;
+    e->read_mbps    = (r_total_ns > 0ULL) ? (mb / ((double)r_total_ns / 1e9)) : 0.0;
+    e->p50_write_us = percentile_sorted(w_lat, num_chunks, 50.0);
+    e->p99_write_us = percentile_sorted(w_lat, num_chunks, 99.0);
+    e->p50_read_us  = percentile_sorted(r_lat, num_chunks, 50.0);
+    e->p99_read_us  = percentile_sorted(r_lat, num_chunks, 99.0);
+
+    printf("[%-4s] %-28s cat=%-22s orig=%8" PRIu64 "B zero_pg=%4" PRIu64
+           " lz4=%.2fx (no0=%.2fx) zstd=%.2fx (no0=%.2fx)\n",
+           e->verified ? "PASS" : "FAIL",
+           e->name, e->category, e->orig_bytes, e->zero_pages,
+           e->lz4_ratio_with_zeros, e->lz4_ratio_without_zeros,
+           e->zstd_ratio_with_zeros, e->zstd_ratio_without_zeros);
+
+    free(file_buf);
+    free(read_buf);
+    free(w_lat);
+    free(r_lat);
+    return e->verified;
+}
+
+static int run_real_files_mode(int fd, const char *dev_path,
+                               const struct utsname *uts,
+                               uint64_t disksize_bytes,
+                               const char *files_dir,
+                               const char *json_path)
+{
+    real_file_entry_t *entries = calloc(MAX_BENCH_FILES, sizeof(*entries));
+    if (entries == NULL) {
+        return EXIT_FAILURE;
+    }
+
+    size_t nfiles = load_corpus_entries(files_dir, entries, MAX_BENCH_FILES);
+    if (nfiles == 0U) {
+        fprintf(stderr, "zram-bench: no corpus files found in %s\n", files_dir);
+        free(entries);
+        return EXIT_FAILURE;
+    }
+
+    printf("=== dev-zram Real-Data Corpus Benchmark (%s) ===\n", ENV_LABEL_QNX_QEMU);
+    printf("Target: %s %s %s (%s) | Device: %s | Files: %zu\n",
+           uts->sysname, uts->release, uts->version, uts->machine,
+           dev_path, nfiles);
+
+    bool all_ok = true;
+    uint64_t total_orig = 0ULL;
+    uint64_t total_non_zero_bytes = 0ULL;
+    uint64_t total_zero_pages = 0ULL;
+    uint64_t total_non_zero_pages = 0ULL;
+    uint64_t total_lz4 = 0ULL;
+    uint64_t total_zstd = 0ULL;
+
+    category_agg_t cats[MAX_CATEGORIES];
+    size_t ncats = 0U;
+    memset(cats, 0, sizeof(cats));
+
+    for (size_t i = 0U; i < nfiles; ++i) {
+        if (!bench_single_real_file(fd, disksize_bytes, files_dir, &entries[i])) {
+            all_ok = false;
+        }
+        total_orig           += entries[i].orig_bytes;
+        total_non_zero_bytes += entries[i].non_zero_bytes;
+        total_zero_pages     += entries[i].zero_pages;
+        total_non_zero_pages += entries[i].non_zero_pages;
+        total_lz4            += entries[i].lz4_stored_bytes;
+        total_zstd           += entries[i].zstd_stored_bytes;
+
+        size_t ci = 0U;
+        while (ci < ncats && strcmp(cats[ci].category, entries[i].category) != 0) {
+            ci++;
+        }
+        if (ci == ncats && ncats < MAX_CATEGORIES) {
+            copy_str(cats[ncats].category, sizeof(cats[ncats].category),
+                     entries[i].category);
+            ncats++;
+        }
+        if (ci < ncats) {
+            cats[ci].files_count++;
+            cats[ci].orig_bytes       += entries[i].orig_bytes;
+            cats[ci].non_zero_bytes   += entries[i].non_zero_bytes;
+            cats[ci].zero_pages       += entries[i].zero_pages;
+            cats[ci].non_zero_pages   += entries[i].non_zero_pages;
+            cats[ci].lz4_stored_bytes += entries[i].lz4_stored_bytes;
+            cats[ci].zstd_stored_bytes += entries[i].zstd_stored_bytes;
+        }
+    }
+
+    double ov_lz4_with0  = safe_ratio_with_zeros(total_orig, total_lz4);
+    double ov_lz4_no0    = safe_ratio_without_zeros(total_non_zero_bytes, total_lz4);
+    double ov_zstd_with0 = safe_ratio_with_zeros(total_orig, total_zstd);
+    double ov_zstd_no0   = safe_ratio_without_zeros(total_non_zero_bytes, total_zstd);
+
+    printf("=== Overall (%zu files, %" PRIu64 " B): LZ4=%.2fx (without_zeros=%.2fx) "
+           "| Zstd=%.2fx (without_zeros=%.2fx) | CRC32=%s ===\n",
+           nfiles, total_orig, ov_lz4_with0, ov_lz4_no0,
+           ov_zstd_with0, ov_zstd_no0, all_ok ? "PASSED" : "FAILED");
+
+    if (json_path != NULL) {
+        FILE *fp = fopen(json_path, "w");
+        if (fp == NULL) {
+            fprintf(stderr, "zram-bench: cannot write %s: %s\n",
+                    json_path, strerror(errno));
+            free(entries);
+            return EXIT_FAILURE;
+        }
+
+        fprintf(fp, "{\n");
+        fprintf(fp, "  \"schema_version\": \"%s\",\n", ZRAM_PROTOCOL_VERSION);
+        fprintf(fp, "  \"environment_label\": \"%s\",\n", ENV_LABEL_QNX_QEMU);
+
+        fprintf(fp, "  \"target\": {\n");
+        fprintf(fp, "    \"sysname\": "); json_escape_print(fp, uts->sysname); fprintf(fp, ",\n");
+        fprintf(fp, "    \"release\": "); json_escape_print(fp, uts->release); fprintf(fp, ",\n");
+        fprintf(fp, "    \"version\": "); json_escape_print(fp, uts->version); fprintf(fp, ",\n");
+        fprintf(fp, "    \"machine\": "); json_escape_print(fp, uts->machine); fprintf(fp, ",\n");
+        fprintf(fp, "    \"device\": ");  json_escape_print(fp, dev_path);     fprintf(fp, "\n");
+        fprintf(fp, "  },\n");
+
+        fprintf(fp, "  \"overall\": {\n"
+                    "    \"files_count\": %zu,\n"
+                    "    \"total_orig_bytes\": %" PRIu64 ",\n"
+                    "    \"total_non_zero_bytes\": %" PRIu64 ",\n"
+                    "    \"total_zero_pages\": %" PRIu64 ",\n"
+                    "    \"total_non_zero_pages\": %" PRIu64 ",\n"
+                    "    \"total_lz4_bytes\": %" PRIu64 ",\n"
+                    "    \"total_zstd_bytes\": %" PRIu64 ",\n"
+                    "    \"lz4_ratio_with_zeros\": %.2f,\n"
+                    "    \"lz4_ratio_without_zeros\": %.2f,\n"
+                    "    \"zstd_ratio_with_zeros\": %.2f,\n"
+                    "    \"zstd_ratio_without_zeros\": %.2f,\n"
+                    "    \"all_crc32_verified\": %s\n"
+                    "  },\n",
+                nfiles,
+                total_orig,
+                total_non_zero_bytes,
+                total_zero_pages,
+                total_non_zero_pages,
+                total_lz4,
+                total_zstd,
+                ov_lz4_with0,
+                ov_lz4_no0,
+                ov_zstd_with0,
+                ov_zstd_no0,
+                all_ok ? "true" : "false");
+
+        fprintf(fp, "  \"categories\": [\n");
+        for (size_t c = 0U; c < ncats; ++c) {
+            const category_agg_t *ca = &cats[c];
+            fprintf(fp, "    {\n");
+            fprintf(fp, "      \"category\": "); json_escape_print(fp, ca->category); fprintf(fp, ",\n");
+            fprintf(fp, "      \"files_count\": %" PRIu32 ",\n"
+                        "      \"orig_bytes\": %" PRIu64 ",\n"
+                        "      \"non_zero_bytes\": %" PRIu64 ",\n"
+                        "      \"zero_pages\": %" PRIu64 ",\n"
+                        "      \"non_zero_pages\": %" PRIu64 ",\n"
+                        "      \"lz4_stored_bytes\": %" PRIu64 ",\n"
+                        "      \"zstd_stored_bytes\": %" PRIu64 ",\n"
+                        "      \"lz4_ratio_with_zeros\": %.2f,\n"
+                        "      \"lz4_ratio_without_zeros\": %.2f,\n"
+                        "      \"zstd_ratio_with_zeros\": %.2f,\n"
+                        "      \"zstd_ratio_without_zeros\": %.2f\n"
+                        "    }%s\n",
+                    ca->files_count,
+                    ca->orig_bytes,
+                    ca->non_zero_bytes,
+                    ca->zero_pages,
+                    ca->non_zero_pages,
+                    ca->lz4_stored_bytes,
+                    ca->zstd_stored_bytes,
+                    safe_ratio_with_zeros(ca->orig_bytes, ca->lz4_stored_bytes),
+                    safe_ratio_without_zeros(ca->non_zero_bytes, ca->lz4_stored_bytes),
+                    safe_ratio_with_zeros(ca->orig_bytes, ca->zstd_stored_bytes),
+                    safe_ratio_without_zeros(ca->non_zero_bytes, ca->zstd_stored_bytes),
+                    (c + 1U < ncats) ? "," : "");
+        }
+        fprintf(fp, "  ],\n");
+
+        fprintf(fp, "  \"files\": [\n");
+        for (size_t i = 0U; i < nfiles; ++i) {
+            const real_file_entry_t *e = &entries[i];
+            char crc_hex[16];
+            (void)snprintf(crc_hex, sizeof(crc_hex), "0x%08" PRIx32, e->crc32);
+
+            fprintf(fp, "    {\n");
+            fprintf(fp, "      \"name\": ");        json_escape_print(fp, e->name);        fprintf(fp, ",\n");
+            fprintf(fp, "      \"relpath\": ");     json_escape_print(fp, e->relpath);     fprintf(fp, ",\n");
+            fprintf(fp, "      \"category\": ");    json_escape_print(fp, e->category);    fprintf(fp, ",\n");
+            fprintf(fp, "      \"data_source\": "); json_escape_print(fp, e->data_source); fprintf(fp, ",\n");
+            fprintf(fp, "      \"license\": ");     json_escape_print(fp, e->license);     fprintf(fp, ",\n");
+            fprintf(fp, "      \"description\": "); json_escape_print(fp, e->description); fprintf(fp, ",\n");
+            fprintf(fp, "      \"orig_bytes\": %" PRIu64 ",\n"
+                        "      \"non_zero_bytes\": %" PRIu64 ",\n"
+                        "      \"pages_total\": %" PRIu64 ",\n"
+                        "      \"zero_pages\": %" PRIu64 ",\n"
+                        "      \"non_zero_pages\": %" PRIu64 ",\n"
+                        "      \"pages_compressed\": %" PRIu64 ",\n"
+                        "      \"pages_zstd\": %" PRIu64 ",\n"
+                        "      \"pages_raw\": %" PRIu64 ",\n"
+                        "      \"lz4_stored_bytes\": %" PRIu64 ",\n"
+                        "      \"zstd_stored_bytes\": %" PRIu64 ",\n"
+                        "      \"ratio_with_zeros\": %.2f,\n"
+                        "      \"ratio_without_zeros\": %.2f,\n"
+                        "      \"lz4_ratio_with_zeros\": %.2f,\n"
+                        "      \"lz4_ratio_without_zeros\": %.2f,\n"
+                        "      \"zstd_ratio_with_zeros\": %.2f,\n"
+                        "      \"zstd_ratio_without_zeros\": %.2f,\n"
+                        "      \"lz4_cli_4k_ratio\": null,\n"
+                        "      \"write_mbps\": %.2f,\n"
+                        "      \"read_mbps\": %.2f,\n"
+                        "      \"p50_write_us\": %.2f,\n"
+                        "      \"p99_write_us\": %.2f,\n"
+                        "      \"p50_read_us\": %.2f,\n"
+                        "      \"p99_read_us\": %.2f,\n"
+                        "      \"crc32\": \"%s\",\n"
+                        "      \"verified\": %s\n"
+                        "    }%s\n",
+                    e->orig_bytes,
+                    e->non_zero_bytes,
+                    e->pages_total,
+                    e->zero_pages,
+                    e->non_zero_pages,
+                    e->pages_compressed,
+                    e->pages_zstd,
+                    e->pages_raw,
+                    e->lz4_stored_bytes,
+                    e->zstd_stored_bytes,
+                    e->lz4_ratio_with_zeros,
+                    e->lz4_ratio_without_zeros,
+                    e->lz4_ratio_with_zeros,
+                    e->lz4_ratio_without_zeros,
+                    e->zstd_ratio_with_zeros,
+                    e->zstd_ratio_without_zeros,
+                    e->write_mbps,
+                    e->read_mbps,
+                    e->p50_write_us,
+                    e->p99_write_us,
+                    e->p50_read_us,
+                    e->p99_read_us,
+                    crc_hex,
+                    e->verified ? "true" : "false",
+                    (i + 1U < nfiles) ? "," : "");
+        }
+        fprintf(fp, "  ]\n");
+        fprintf(fp, "}\n");
+        (void)fclose(fp);
+        printf("Wrote real-data JSON report -> %s\n", json_path);
+    }
+
+    free(entries);
+    return all_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/* Synthetic Unit & Stress Suite Phases */
 static bool verify_loopback_io_primitives(int fd)
 {
-    const size_t large_len = 128U * 1024U; /* 128 KiB > ZRAM_RESMGR_MSG_MAX */
+    const size_t large_len = 128U * 1024U;
     uint8_t *wbuf = malloc(large_len);
     uint8_t *rbuf = calloc(1, large_len);
     if (wbuf == NULL || rbuf == NULL) {
@@ -323,7 +985,6 @@ static bool verify_loopback_io_primitives(int fd)
     return ok;
 }
 
-/* Phase 1: Verify hard mem_limit enforcement returns ENOSPC + failed_writes++ */
 static bool verify_mem_limit_enospc(int fd, uint64_t orig_mem_limit)
 {
     if (devctl(fd, DCMD_ZRAM_RESET, NULL, 0, NULL) != EOK) {
@@ -385,7 +1046,6 @@ static bool verify_mem_limit_enospc(int fd, uint64_t orig_mem_limit)
     return intact;
 }
 
-/* Phase 2: Verify unaligned cross-page Read-Modify-Write */
 static bool verify_unaligned_rmw(int fd)
 {
     const size_t region_size = 8U * ZRAM_PAGE_SIZE;
@@ -465,7 +1125,6 @@ static bool verify_unaligned_rmw(int fd)
     return ok;
 }
 
-/* Phase 3: 4-thread concurrent pread/pwrite CRC32 stress */
 typedef struct stress_worker_ctx {
     int      fd;
     uint32_t tid;
@@ -568,7 +1227,6 @@ static bool verify_concurrent_stress(int fd)
     return all_ok;
 }
 
-/* Phase 4: Benchmark each of the 6 embedded QNX profiles cleanly */
 static bool run_profile_benchmark(int fd, int profile_id,
                                   const char *name, const char *label,
                                   profile_result_t *out)
@@ -605,7 +1263,6 @@ static bool run_profile_benchmark(int fd, int profile_id,
         return false;
     }
 
-    /* Run robot_episode at QNX RT priority 25 to exercise rt_fastpath_writes */
     struct sched_param orig_sp;
     int orig_pol = SCHED_OTHER;
     bool raised_prio = false;
@@ -651,11 +1308,7 @@ static bool run_profile_benchmark(int fd, int profile_id,
         return false;
     }
     out->stored_bytes = st.compr_data_bytes;
-    if (out->stored_bytes > 0ULL) {
-        out->ratio = (double)out->input_bytes / (double)out->stored_bytes;
-    } else {
-        out->ratio = (double)ZRAM_PAGE_SIZE;
-    }
+    out->ratio = safe_ratio_with_zeros(out->input_bytes, out->stored_bytes);
 
     uint64_t r_total_start = monotonic_ns();
     for (uint32_t p = 0; p < PROFILE_PAGES; ++p) {
@@ -692,7 +1345,7 @@ static bool run_profile_benchmark(int fd, int profile_id,
     out->p50_read_us  = percentile_sorted(r_lat, PROFILE_PAGES, 50.0);
     out->p99_read_us  = percentile_sorted(r_lat, PROFILE_PAGES, 99.0);
 
-    printf("[%-4s] profile %-15s stored=%7" PRIu64 " B ratio=%7.2fx "
+    printf("[%-4s] synthetic %-15s stored=%7" PRIu64 " B ratio=%7.2fx "
            "W=%6.1f MB/s (p50=%.1fus p99=%.1fus) R=%6.1f MB/s (p50=%.1fus p99=%.1fus)\n",
            out->verified ? "PASS" : "FAIL",
            out->name,
@@ -708,18 +1361,12 @@ static bool run_profile_benchmark(int fd, int profile_id,
     return out->verified;
 }
 
-/*
- * Phase 5: Populate composite ECU + Physical AI working set, verify idle
- * Zstd compaction (pages_zstd > 0 & bg_compactions > 0), refresh hot RT LZ4
- * frames, trigger <100 us DCMD_ZRAM_SNAPSHOT, mutate live pages to trigger CoW
- * faults, and verify byte-exact immutability of /dev/zram0.snap!
- */
 static bool populate_composite_zstd_and_verify_snapshot(int fd,
                                                         const char *snap_path,
                                                         bool *out_snap_verified)
 {
     *out_snap_verified = false;
-    const uint32_t total_pages = 1280U; /* 5 MiB working set */
+    const uint32_t total_pages = 1280U;
     if (devctl(fd, DCMD_ZRAM_RESET, NULL, 0, NULL) != EOK) {
         return false;
     }
@@ -732,20 +1379,11 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
         return false;
     }
 
-    /*
-     * Layout first 256 pages so heatmap showcases all 5 states:
-     *   0..39   : zero_bss         -> "zero"
-     *   40..87  : hot RT telemetry -> "compressed" (LZ4)
-     *   88..111 : discarded        -> "free"
-     *   112..183: qnx_slog2        -> "zstd" (compacted)
-     *   184..239: robot_episode    -> "zstd" (compacted)
-     *   240..255: random_entropy   -> "raw"
-     */
     for (uint32_t p = 0; p < total_pages; ++p) {
         int prof = 1;
         if (p < 40U)        prof = 0;
         else if (p < 88U)   prof = 1;
-        else if (p < 112U)  prof = 2; /* Temporary -> discarded below */
+        else if (p < 112U)  prof = 2;
         else if (p < 184U)  prof = 2;
         else if (p < 240U)  prof = 5;
         else if (p < 256U)  prof = 4;
@@ -767,7 +1405,6 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
         }
     }
 
-    /* Discard pages 88..111 (24 pages = 96 KiB -> state "free") */
     zram_range_t discard_rng = {
         .offset = 88ULL * ZRAM_PAGE_SIZE,
         .length = 24ULL * ZRAM_PAGE_SIZE
@@ -780,7 +1417,6 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
     }
     memset(snap_expected[88], 0, 24U * ZRAM_PAGE_SIZE);
 
-    /* Allow cold pages (>=80ms) to be compacted by --bg-zstd worker thread */
     zram_stats_t zst;
     memset(&zst, 0, sizeof(zst));
     for (int wait_step = 0; wait_step < 14; ++wait_step) {
@@ -790,13 +1426,11 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
             break;
         }
     }
-    /* Fallback if dev-zram was started without --bg-zstd */
     if (zst.pages_zstd == 0ULL) {
         uint32_t manual_comp = 0U;
         (void)devctl(fd, DCMD_ZRAM_COMPACT, &manual_comp, sizeof(manual_comp), NULL);
     }
 
-    /* Refresh pages 40..87 at QNX RT Priority 25 so they remain hot LZ4 slots */
     struct sched_param orig_sp;
     int orig_pol = SCHED_OTHER;
     bool raised = false;
@@ -822,7 +1456,6 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
 
     memcpy(live_expected, snap_expected, (size_t)total_pages * ZRAM_PAGE_SIZE);
 
-    /* Trigger <100 us zero-copy CoW incident snapshot! */
     zram_snap_info_t sinfo;
     memset(&sinfo, 0, sizeof(sinfo));
     if (devctl(fd, DCMD_ZRAM_SNAPSHOT, &sinfo, sizeof(sinfo), NULL) != EOK) {
@@ -831,7 +1464,6 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
         return false;
     }
 
-    /* Mutate 16 live pages (pages 40..55) AFTER snapshot -> must trigger 16 CoW faults */
     for (uint32_t p = 40U; p < 56U; ++p) {
         generate_profile_page(5, p + 9999U, live_expected[p]);
         if (pwrite(fd, live_expected[p], ZRAM_PAGE_SIZE,
@@ -846,7 +1478,6 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
     memset(&after_st, 0, sizeof(after_st));
     (void)devctl(fd, DCMD_ZRAM_GET_STATS, &after_st, sizeof(after_st), NULL);
 
-    /* Open /dev/zram0.snap and verify all 1,280 pages match PRE-mutation image */
     int snap_fd = sopen(snap_path, O_RDONLY, SH_DENYNO);
     if (snap_fd < 0) {
         fprintf(stderr, "zram-bench: cannot open %s: %s\n",
@@ -898,27 +1529,34 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
 static void print_usage(const char *prog)
 {
     fprintf(stderr,
-            "Usage: %s [--device /dev/zram0] [--json /tmp/zram_bench_report.json]\n",
-            prog);
+            "Usage:\n"
+            "  %s [--device /dev/zram0] [--json /tmp/zram_bench_report.json]\n"
+            "  %s [--device /dev/zram0] --files <dir> [--json /tmp/real_data_report.json]\n",
+            prog, prog);
 }
 
 int main(int argc, char **argv)
 {
     const char *dev_path = ZRAM_DEFAULT_DEVICE_PATH;
+    const char *files_dir = NULL;
     const char *json_path = NULL;
 
     static const struct option long_opts[] = {
         { "device", required_argument, NULL, 'd' },
+        { "files",  required_argument, NULL, 'f' },
         { "json",   required_argument, NULL, 'j' },
         { "help",   no_argument,       NULL, 'h' },
         { NULL,     0,                 NULL,  0  }
     };
 
     int opt = 0;
-    while ((opt = getopt_long(argc, argv, "d:j:h", long_opts, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "d:f:j:h", long_opts, NULL)) != -1) {
         switch (opt) {
         case 'd':
             dev_path = optarg;
+            break;
+        case 'f':
+            files_dir = optarg;
             break;
         case 'j':
             json_path = optarg;
@@ -956,7 +1594,16 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    printf("=== dev-zram v2 QNX 8.0 Benchmark, Dual-Tier Zstd & CoW Snapshot Suite ===\n");
+    if (files_dir != NULL) {
+        int rc = run_real_files_mode(fd, dev_path, &uts,
+                                     init_st.disksize_bytes,
+                                     files_dir, json_path);
+        (void)close(fd);
+        return rc;
+    }
+
+    printf("=== dev-zram Synthetic Unit & Stress Test Suite (%s) ===\n",
+           ENV_LABEL_QNX_QEMU);
     printf("Target: %s %s %s (%s) | Device: %s (disksize=%" PRIu64 " B, mem_limit=%" PRIu64 " B)\n",
            uts.sysname, uts.release, uts.version, uts.machine,
            dev_path, init_st.disksize_bytes, init_st.mem_limit_bytes);
@@ -971,12 +1618,12 @@ int main(int argc, char **argv)
         const char *name;
         const char *label;
     } prof_defs[NUM_PROFILES] = {
-        { 0, "zero_bss",       "Zero-Initialized BSS & Shared Memory" },
-        { 1, "can_telemetry",  "Automotive CAN-FD Sensor Telemetry"   },
-        { 2, "qnx_slog2",      "QNX slog2 Structured System Logs"     },
-        { 3, "elf_binary",     "Embedded ELF64 Code & RODATA"         },
-        { 4, "random_entropy", "High-Entropy Encrypted / RNG Stream"  },
-        { 5, "robot_episode",  "Physical AI 500Hz Episode"            }
+        { 0, "zero_bss",       "Synthetic Zero-Initialized BSS"       },
+        { 1, "can_telemetry",  "Synthetic CAN-FD Sensor Frames"       },
+        { 2, "qnx_slog2",      "Synthetic slog2 Log Template"         },
+        { 3, "elf_binary",     "Synthetic ELF64 Code & RODATA"        },
+        { 4, "random_entropy", "Synthetic High-Entropy RNG Stream"    },
+        { 5, "robot_episode",  "Synthetic 500Hz Episode Stress"       }
     };
 
     profile_result_t profiles[NUM_PROFILES];
@@ -1008,20 +1655,14 @@ int main(int argc, char **argv)
 
     (void)close(fd);
 
-    double comp_ratio = 1.0;
+    double comp_ratio = safe_ratio_with_zeros(final_st.orig_data_bytes,
+                                              final_st.compr_data_bytes);
     double ram_saved_pct = 0.0;
-    if (final_st.orig_data_bytes > 0ULL) {
-        if (final_st.compr_data_bytes > 0ULL) {
-            comp_ratio = (double)final_st.orig_data_bytes
-                       / (double)final_st.compr_data_bytes;
-        } else {
-            comp_ratio = (double)ZRAM_PAGE_SIZE;
-        }
-        if (final_st.mem_used_total < final_st.orig_data_bytes) {
-            ram_saved_pct = 100.0
-                * (double)(final_st.orig_data_bytes - final_st.mem_used_total)
-                / (double)final_st.orig_data_bytes;
-        }
+    if (final_st.orig_data_bytes > 0ULL &&
+        final_st.mem_used_total < final_st.orig_data_bytes) {
+        ram_saved_pct = 100.0
+            * (double)(final_st.orig_data_bytes - final_st.mem_used_total)
+            / (double)final_st.orig_data_bytes;
     }
 
     printf("=== Summary: integrity=%s ratio=%.2fx ram_saved=%.2f%% "
@@ -1044,6 +1685,7 @@ int main(int argc, char **argv)
 
         fprintf(fp, "{\n");
         fprintf(fp, "  \"schema_version\": \"%s\",\n", ZRAM_PROTOCOL_VERSION);
+        fprintf(fp, "  \"environment_label\": \"%s\",\n", ENV_LABEL_QNX_QEMU);
 
         fprintf(fp, "  \"target\": {\n");
         fprintf(fp, "    \"sysname\": ");         json_escape_print(fp, uts.sysname); fprintf(fp, ",\n");
