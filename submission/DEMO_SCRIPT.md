@@ -60,7 +60,7 @@
 
 ### Beat 5 — `1:30 – 2:15` (`45s`, `89 words` @ `119 WPM`) | Example Client: 6-DOF Arm & CoW Replay
 - **On Screen:**
-  - Full-screen `examples/real_qnx8_qemu/arm_demo_backup.mp4` (`1280x720 @ 30 FPS`, `9.50 s`; play once at normal speed, then once at half speed through the collision): live HUD clock and torque meter, collision-halt frame (`docs/assets/hero_arm_preview.png` moment), frosted-glass transition slate, violet replay trail with the `FROM /dev/zram0.snap | CRC32 1500/1500 OK` badge.
+  - Full-screen `examples/real_qnx8_qemu/arm_demo_backup.mp4` (`1280x720 @ 30 FPS`, `9.50 s`; play once at normal speed, then once at half speed through the collision — or run live WSLg interactive mode with `[6]` Slide Rail Hazard / `[7]` Replay `.snap` / `[8]` Reset / `[9]` Pause, or `--headless-verify`): live HUD clock and torque meter, collision-halt frame (`docs/assets/hero_arm_preview.png` moment), frosted-glass transition slate, violet replay trail with the `FROM /dev/zram0.snap | CRC32 1500/1500 OK` badge.
   - Lower-third: *"Simulated robot episodes · QNX control loop, recorder & dev-zram measured on QNX 8.0 QEMU + KVM"*.
 - **Voiceover:**
   > *"Here's one example client: a simulated six-axis robot arm. Its QNX control loop runs at 500 hertz on Core 1, wired with `mlockall` and free of socket, file, or print calls — 45.8 microseconds median jitter, zero misses. A Core-0 recorder streams every frame into `/dev/zram0` at 4.21 times compression, with zero flash writes. At 3.99 seconds a safety bumper strikes. QNX computes the halt in 0.17 microseconds, and a Copy-on-Write snapshot freezes the last 1,500 pre-collision frames in 15 microseconds. We replay them byte-exact from `/dev/zram0.snap`, every frame CRC-verified."*
@@ -69,6 +69,6 @@
 
 ### Beat 6 — `2:15 – 2:35` (`20s`, `42 words` @ `126 WPM`) | Why QNX & Codelab Close
 - **On Screen:**
-  - `docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html` scrolling past the architecture SVG and the "Proving It: devb-ram Baseline and SIGKILL Crash-Restart" step -> end card with the repository URL and `MIT License`.
+  - Live Codelab (`https://rajdeepg7000.github.io/dev-zram/codelab/` or `docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html`) scrolling past the architecture SVG and the "Proving It: devb-ram Baseline and SIGKILL Crash-Restart" step -> end card with `https://github.com/RajdeepG7000/dev-zram` and `MIT License`.
 - **Voiceover:**
   > *"Sandboxing, core pinning, priority inheritance, crash-restart: QNX gives a storage driver all of this as an ordinary process. Everything you saw was measured on QNX 8.0 QEMU with KVM, and our official-format codelab walks you through building it yourself. This is `dev-zram`."*

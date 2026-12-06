@@ -912,13 +912,20 @@ static void *bg_compactor_thread_fn(void *arg)
 
 static int parse_size_bytes(const char *str, uint64_t *out)
 {
-    if (str == NULL || *str == '\0' || out == NULL) {
+    if (str == NULL || out == NULL) {
+        return -1;
+    }
+    const char *p = str;
+    while (isspace((unsigned char)*p)) {
+        p++;
+    }
+    if (*p == '\0' || *p == '-') {
         return -1;
     }
     char *end = NULL;
     errno = 0;
-    unsigned long long val = strtoull(str, &end, 0);
-    if (errno != 0 || end == str) {
+    unsigned long long val = strtoull(p, &end, 0);
+    if (errno != 0 || end == p) {
         return -1;
     }
 
@@ -1086,9 +1093,14 @@ int main(int argc, char **argv)
             }
             break;
         case 't': {
+            const char *p = optarg;
+            while (isspace((unsigned char)*p)) {
+                p++;
+            }
             char *end = NULL;
-            unsigned long v = strtoul(optarg, &end, 10);
-            if (end == optarg || *end != '\0' || v < 1UL || v > 64UL) {
+            errno = 0;
+            unsigned long v = (*p != '-' && *p != '\0') ? strtoul(p, &end, 10) : 0UL;
+            if (errno != 0 || end == p || *end != '\0' || v < 1UL || v > 64UL) {
                 fprintf(stderr, "dev-zram: --threads must be 1..64\n");
                 return EXIT_FAILURE;
             }
@@ -1097,8 +1109,9 @@ int main(int argc, char **argv)
         }
         case 'p': {
             char *end = NULL;
+            errno = 0;
             long v = strtol(optarg, &end, 10);
-            if (end == optarg || *end != '\0' || v < 1L || v > 255L) {
+            if (errno != 0 || end == optarg || *end != '\0' || v < 1L || v > 255L) {
                 fprintf(stderr, "dev-zram: --rt-prio-cutoff must be 1..255\n");
                 return EXIT_FAILURE;
             }
@@ -1106,10 +1119,15 @@ int main(int argc, char **argv)
             break;
         }
         case 'r': {
+            const char *p = optarg;
+            while (isspace((unsigned char)*p)) {
+                p++;
+            }
             char *end = NULL;
             errno = 0;
-            unsigned long long v = strtoull(optarg, &end, 0);
-            if (errno != 0 || end == optarg || *end != '\0' || v == 0ULL) {
+            unsigned long long v = (*p != '-' && *p != '\0')
+                                 ? strtoull(p, &end, 0) : 0ULL;
+            if (errno != 0 || end == p || *end != '\0' || v == 0ULL) {
                 fprintf(stderr, "dev-zram: invalid --runmask '%s'\n", optarg);
                 return EXIT_FAILURE;
             }
@@ -1154,6 +1172,15 @@ int main(int argc, char **argv)
 
     if (strlen(dev_path) + 8U >= sizeof(((zram_dev_node_t *)0)->dev_path)) {
         fprintf(stderr, "dev-zram: --device path too long\n");
+        return EXIT_FAILURE;
+    }
+
+    int existing_fd = sopen(dev_path, O_RDONLY, SH_DENYNO);
+    if (existing_fd >= 0) {
+        (void)close(existing_fd);
+        fprintf(stderr,
+                "dev-zram: %s is already active (stop existing daemon first)\n",
+                dev_path);
         return EXIT_FAILURE;
     }
 

@@ -1615,14 +1615,117 @@ static uint8_t *load_source_file_bytes(const char *path, size_t *out_len)
     return buf;
 }
 
-static void emit_json_dual(FILE *fp, const char *json_str)
+static void write_raw_throughput_json(FILE *fp,
+                                      const char *target_path,
+                                      const char *source_label,
+                                      bool unique_pages,
+                                      uint32_t limit_mb,
+                                      size_t max_pages,
+                                      uint64_t total_bytes,
+                                      double w_mbs,
+                                      double r_mbs,
+                                      double p50_w,
+                                      double p99_w,
+                                      double p50_r,
+                                      double p99_r,
+                                      bool crc_ok)
 {
-    fputs(json_str, stdout);
-    (void)fflush(stdout);
-    if (fp != NULL) {
-        fputs(json_str, fp);
-        (void)fflush(fp);
-    }
+    fprintf(fp,
+            "{\n"
+            "  \"schema_version\": \"%s\",\n"
+            "  \"environment_label\": \"%s\",\n"
+            "  \"target_path\": ",
+            ZRAM_PROTOCOL_VERSION, ENV_LABEL_QNX_QEMU);
+    json_escape_print(fp, target_path);
+    fprintf(fp, ",\n  \"source_file\": ");
+    json_escape_print(fp, source_label);
+    fprintf(fp,
+            ",\n"
+            "  \"mode\": \"throughput\",\n"
+            "  \"unique_pages\": %s,\n"
+            "  \"size_mb\": %" PRIu32 ",\n"
+            "  \"pages_written\": %zu,\n"
+            "  \"bytes_written\": %" PRIu64 ",\n"
+            "  \"bytes_read\": %" PRIu64 ",\n"
+            "  \"write_mb_s\": %.2f,\n"
+            "  \"read_mb_s\": %.2f,\n"
+            "  \"p50_write_us\": %.2f,\n"
+            "  \"p99_write_us\": %.2f,\n"
+            "  \"p50_read_us\": %.2f,\n"
+            "  \"p99_read_us\": %.2f,\n"
+            "  \"crc32_ok\": %s\n"
+            "}\n",
+            unique_pages ? "true" : "false",
+            limit_mb,
+            max_pages,
+            total_bytes,
+            total_bytes,
+            w_mbs,
+            r_mbs,
+            p50_w,
+            p99_w,
+            p50_r,
+            p99_r,
+            crc_ok ? "true" : "false");
+    (void)fflush(fp);
+}
+
+static void write_raw_fill_json(FILE *fp,
+                                const char *target_path,
+                                const char *source_label,
+                                bool unique_pages,
+                                uint32_t limit_mb,
+                                size_t pages_ok,
+                                uint64_t logical_bytes_stored,
+                                double mib_stored,
+                                bool enospc_hit,
+                                int stop_errno,
+                                const char *stop_reason,
+                                double w_mbs,
+                                double p50_w,
+                                double p99_w,
+                                bool spot_crc_ok)
+{
+    fprintf(fp,
+            "{\n"
+            "  \"schema_version\": \"%s\",\n"
+            "  \"environment_label\": \"%s\",\n"
+            "  \"target_path\": ",
+            ZRAM_PROTOCOL_VERSION, ENV_LABEL_QNX_QEMU);
+    json_escape_print(fp, target_path);
+    fprintf(fp, ",\n  \"source_file\": ");
+    json_escape_print(fp, source_label);
+    fprintf(fp,
+            ",\n"
+            "  \"mode\": \"fill_enospc\",\n"
+            "  \"unique_pages\": %s,\n"
+            "  \"max_mb\": %" PRIu32 ",\n"
+            "  \"pages_stored\": %zu,\n"
+            "  \"logical_bytes_stored\": %" PRIu64 ",\n"
+            "  \"logical_mib_stored\": %.4f,\n"
+            "  \"enospc_hit\": %s,\n"
+            "  \"stop_errno\": %d,\n"
+            "  \"stop_reason\": ",
+            unique_pages ? "true" : "false",
+            limit_mb,
+            pages_ok,
+            logical_bytes_stored,
+            mib_stored,
+            enospc_hit ? "true" : "false",
+            stop_errno);
+    json_escape_print(fp, stop_reason);
+    fprintf(fp,
+            ",\n"
+            "  \"write_mb_s\": %.2f,\n"
+            "  \"p50_write_us\": %.2f,\n"
+            "  \"p99_write_us\": %.2f,\n"
+            "  \"spot_crc32_ok\": %s\n"
+            "}\n",
+            w_mbs,
+            p50_w,
+            p99_w,
+            spot_crc_ok ? "true" : "false");
+    (void)fflush(fp);
 }
 
 /*
@@ -1757,47 +1860,15 @@ static int run_raw_bench_mode(const char *target_path,
             }
         }
 
-        char jbuf[2048];
-        (void)snprintf(
-            jbuf, sizeof(jbuf),
-            "{\n"
-            "  \"schema_version\": \"%s\",\n"
-            "  \"environment_label\": \"%s\",\n"
-            "  \"target_path\": \"%s\",\n"
-            "  \"source_file\": \"%s\",\n"
-            "  \"mode\": \"throughput\",\n"
-            "  \"unique_pages\": %s,\n"
-            "  \"size_mb\": %" PRIu32 ",\n"
-            "  \"pages_written\": %zu,\n"
-            "  \"bytes_written\": %" PRIu64 ",\n"
-            "  \"bytes_read\": %" PRIu64 ",\n"
-            "  \"write_mb_s\": %.2f,\n"
-            "  \"read_mb_s\": %.2f,\n"
-            "  \"p50_write_us\": %.2f,\n"
-            "  \"p99_write_us\": %.2f,\n"
-            "  \"p50_read_us\": %.2f,\n"
-            "  \"p99_read_us\": %.2f,\n"
-            "  \"crc32_ok\": %s\n"
-            "}\n",
-            ZRAM_PROTOCOL_VERSION,
-            ENV_LABEL_QNX_QEMU,
-            target_path,
-            (source_file != NULL) ? source_file : "synthetic_qnx_slog2",
-            unique_pages ? "true" : "false",
-            limit_mb,
-            max_pages,
-            total_bytes,
-            total_bytes,
-            w_mbs,
-            r_mbs,
-            p50_w,
-            p99_w,
-            p50_r,
-            p99_r,
-            crc_ok ? "true" : "false");
-
-        emit_json_dual(ofp, jbuf);
+        const char *src_lbl = (source_file != NULL)
+                            ? source_file : "synthetic_qnx_slog2";
+        write_raw_throughput_json(stdout, target_path, src_lbl, unique_pages,
+                                  limit_mb, max_pages, total_bytes,
+                                  w_mbs, r_mbs, p50_w, p99_w, p50_r, p99_r, crc_ok);
         if (ofp != NULL) {
+            write_raw_throughput_json(ofp, target_path, src_lbl, unique_pages,
+                                      limit_mb, max_pages, total_bytes,
+                                      w_mbs, r_mbs, p50_w, p99_w, p50_r, p99_r, crc_ok);
             (void)fclose(ofp);
         }
 
@@ -1893,47 +1964,17 @@ static int run_raw_bench_mode(const char *target_path,
         }
     }
 
-    char jbuf[2048];
-    (void)snprintf(
-        jbuf, sizeof(jbuf),
-        "{\n"
-        "  \"schema_version\": \"%s\",\n"
-        "  \"environment_label\": \"%s\",\n"
-        "  \"target_path\": \"%s\",\n"
-        "  \"source_file\": \"%s\",\n"
-        "  \"mode\": \"fill_enospc\",\n"
-        "  \"unique_pages\": %s,\n"
-        "  \"max_mb\": %" PRIu32 ",\n"
-        "  \"pages_stored\": %zu,\n"
-        "  \"logical_bytes_stored\": %" PRIu64 ",\n"
-        "  \"logical_mib_stored\": %.4f,\n"
-        "  \"enospc_hit\": %s,\n"
-        "  \"stop_errno\": %d,\n"
-        "  \"stop_reason\": \"%s\",\n"
-        "  \"write_mb_s\": %.2f,\n"
-        "  \"p50_write_us\": %.2f,\n"
-        "  \"p99_write_us\": %.2f,\n"
-        "  \"spot_crc32_ok\": %s\n"
-        "}\n",
-        ZRAM_PROTOCOL_VERSION,
-        ENV_LABEL_QNX_QEMU,
-        target_path,
-        (source_file != NULL) ? source_file : "synthetic_qnx_slog2",
-        unique_pages ? "true" : "false",
-        limit_mb,
-        pages_ok,
-        logical_bytes_stored,
-        mib_stored,
-        enospc_hit ? "true" : "false",
-        stop_errno,
-        stop_reason,
-        w_mbs,
-        p50_w,
-        p99_w,
-        spot_crc_ok ? "true" : "false");
-
-    emit_json_dual(ofp, jbuf);
+    const char *src_lbl = (source_file != NULL)
+                        ? source_file : "synthetic_qnx_slog2";
+    write_raw_fill_json(stdout, target_path, src_lbl, unique_pages,
+                        limit_mb, pages_ok, logical_bytes_stored, mib_stored,
+                        enospc_hit, stop_errno, stop_reason,
+                        w_mbs, p50_w, p99_w, spot_crc_ok);
     if (ofp != NULL) {
+        write_raw_fill_json(ofp, target_path, src_lbl, unique_pages,
+                            limit_mb, pages_ok, logical_bytes_stored, mib_stored,
+                            enospc_hit, stop_errno, stop_reason,
+                            w_mbs, p50_w, p99_w, spot_crc_ok);
         (void)fclose(ofp);
     }
 
@@ -1947,16 +1988,17 @@ static void print_usage(const char *prog)
 {
     fprintf(stderr,
             "Usage:\n"
-            "  %s [--device /dev/zram0] [--json /tmp/zram_bench_report.json]\n"
-            "  %s [--device /dev/zram0] --files <dir> [--json /tmp/real_data_report.json]\n"
-            "  %s --raw-bench <path> [--file <src>] [--size-mb <N>] [--unique-pages] [--output <json>]\n"
-            "  %s --raw-bench <path> [--file <src>] --fill-enospc [--max-mb <M>] [--output <json>]\n",
+            "  %s [-d|--device /dev/zram0] [-j|--json /tmp/zram_bench_report.json]\n"
+            "  %s [-d|--device /dev/zram0] -f|--files <dir> [-j|--json /tmp/real_data_report.json]\n"
+            "  %s --raw-bench <path> [--file <src>] [--size-mb <N>] [--unique-pages] [-o|--output <json>]\n"
+            "  %s --raw-bench <path> [--file <src>] --fill-enospc [--max-mb <M>] [-o|--output <json>]\n",
             prog, prog, prog, prog);
 }
 
 int main(int argc, char **argv)
 {
     const char *dev_path = ZRAM_DEFAULT_DEVICE_PATH;
+    bool dev_set = false;
     const char *files_dir = NULL;
     const char *json_path = NULL;
     const char *raw_bench_target = NULL;
@@ -1987,6 +2029,7 @@ int main(int argc, char **argv)
         switch (opt) {
         case 'd':
             dev_path = optarg;
+            dev_set = true;
             break;
         case 'f':
             files_dir = optarg;
@@ -2004,9 +2047,14 @@ int main(int argc, char **argv)
             raw_source_file = optarg;
             break;
         case 1002: {
+            const char *p = optarg;
+            while (isspace((unsigned char)*p)) {
+                p++;
+            }
             char *end = NULL;
-            unsigned long v = strtoul(optarg, &end, 10);
-            if (end == optarg || *end != '\0' || v == 0UL || v > 4096UL) {
+            errno = 0;
+            unsigned long v = (*p != '-' && *p != '\0') ? strtoul(p, &end, 10) : 0UL;
+            if (errno != 0 || end == p || *end != '\0' || v == 0UL || v > 4096UL) {
                 fprintf(stderr, "zram-bench: invalid --size-mb '%s'\n", optarg);
                 return EXIT_FAILURE;
             }
@@ -2017,9 +2065,14 @@ int main(int argc, char **argv)
             fill_enospc = true;
             break;
         case 1004: {
+            const char *p = optarg;
+            while (isspace((unsigned char)*p)) {
+                p++;
+            }
             char *end = NULL;
-            unsigned long v = strtoul(optarg, &end, 10);
-            if (end == optarg || *end != '\0' || v == 0UL || v > 4096UL) {
+            errno = 0;
+            unsigned long v = (*p != '-' && *p != '\0') ? strtoul(p, &end, 10) : 0UL;
+            if (errno != 0 || end == p || *end != '\0' || v == 0UL || v > 4096UL) {
                 fprintf(stderr, "zram-bench: invalid --max-mb '%s'\n", optarg);
                 return EXIT_FAILURE;
             }
@@ -2036,6 +2089,15 @@ int main(int argc, char **argv)
             print_usage(argv[0]);
             return EXIT_FAILURE;
         }
+    }
+
+    if (raw_bench_target == NULL && !dev_set && optind < argc) {
+        dev_path = argv[optind++];
+    }
+    if (optind < argc) {
+        fprintf(stderr, "zram-bench: unexpected argument '%s'\n", argv[optind]);
+        print_usage(argv[0]);
+        return EXIT_FAILURE;
     }
 
     crc32_init();

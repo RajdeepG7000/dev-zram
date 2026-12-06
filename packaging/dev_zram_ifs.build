@@ -1,12 +1,14 @@
 ###############################################################################
 # dev_zram_ifs.build - QNX OS 8.0 mkifs Embedded System Image Integration
 #
-# Drop-in mkifs snippet bundling dev-zram (zero-runtime-malloc compressed RAM
-# storage resource manager), zramctl, and power-safe QNX6 /mnt/zram loopback
-# mount for flashless / eMMC-wear-sensitive automotive & robotics ECUs.
+# Drop-in mkifs include fragment bundling dev-zram (zero-runtime-malloc
+# compressed RAM storage resource manager), zramctl, and power-safe QNX6
+# /mnt/zram loopback mount for flashless / eMMC-wear-sensitive ECUs.
 #
-# Build example (after `source ~/qnx800/qnxsdp-env.sh && make qnx`):
-#   mkifs -r build/aarch64le packaging/dev_zram_ifs.build dev_zram.ifs
+# Include inside your target BSP .build file (`[+include] packaging/dev_zram_ifs.build`)
+# after `source ~/qnx800/qnxsdp-env.sh && make qnx`:
+#   MKIFS_PATH="build/aarch64le:$QNX_TARGET/aarch64le/bin:$QNX_TARGET/aarch64le/sbin:$QNX_TARGET/aarch64le/lib:$QNX_TARGET/aarch64le/lib/dll:$QNX_TARGET/aarch64le/usr/lib" \
+#       mkifs bsp_target.build target_qnx8.ifs
 #
 # SPDX-License-Identifier: MIT
 ###############################################################################
@@ -27,10 +29,14 @@
     mount -t qnx6 /dev/lo0 /mnt/zram
 }
 
-# Shared libraries (QNX SDP 8.0 target sysroot)
+# Shared libraries (QNX SDP 8.0 target sysroot; verified via readelf -d NEEDED)
 [type=link] /proc/boot/ldqnx-64.so.2=/proc/boot/libc.so
 libc.so
+libgcc_s.so.1
 libslog2.so.1
+libslog2parse.so.1
+libsecpol.so.1
+libfsnotify.so.1
 liblz4.so.1
 libzstd.so.1
 libcam.so.2
@@ -38,7 +44,7 @@ io-blk.so
 cam-disk.so
 fs-qnx6.so
 
-# Executables (resolved from `mkifs -r build/<arch>` + $QNX_TARGET/<arch>)
+# Executables (resolved via MKIFS_PATH from build/<arch> + $QNX_TARGET/<arch>)
 [data=c]
 dev-zram=dev-zram
 zramctl=zramctl

@@ -28,9 +28,12 @@ fi
 
 QNX_X86_SYSROOT="${QNX_TARGET:-$HOME/qnx800/target/qnx}/x86_64"
 
-REQ_BINS=(dev-zram zramctl zram-bench)
+REQ_BINS=(dev-zram zramctl zram-bench test-store-qnx)
 if [ -f "${REPO_ROOT}/examples/hello_cow_snap.c" ]; then
   REQ_BINS+=(hello-cow-snap)
+fi
+if [ -f "${REPO_ROOT}/tools/qnx_arm_rt_ctrl.c" ]; then
+  REQ_BINS+=(qnx-arm-rt-ctrl)
 fi
 
 for bin in "${REQ_BINS[@]}"; do
@@ -60,7 +63,7 @@ fi
 
 echo "=== Staging dev-zram binaries and QNX SDP 8.0 tools/libs into /tmp/qnx_stage ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; rm -rf /tmp/qnx_stage 2>/dev/null || true; mkdir -p /tmp/qnx_stage/bin /tmp/qnx_stage/lib"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; umount -f /mnt/zram >/dev/null 2>&1 || true; slay -f devb-loopback >/dev/null 2>&1 || true; slay -f devb-ram >/dev/null 2>&1 || true; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; sleep 0.2; rm -rf /tmp/qnx_stage 2>/dev/null || true; mkdir -p /tmp/qnx_stage/bin /tmp/qnx_stage/lib"
 
 STAGE_SYS_BINS=()
 for cand in \

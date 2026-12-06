@@ -10,11 +10,14 @@ A crash-restartable compressed RAM disk for QNX OS 8.0 that stores `1.70–2.92x
 - **Public GitHub Repository:** https://github.com/RajdeepG7000/dev-zram
 - **Live Interactive Visual Explainer:** https://rajdeepg7000.github.io/dev-zram/
 - **Best Codelab / Tutorial URL:** https://rajdeepg7000.github.io/dev-zram/codelab/
+- **Demo Video URL (< 3:00):** *(paste public YouTube URL)*
 
-## Thumbnail / Gallery
-- Thumbnail: `docs/assets/hero_arm_preview.png` (`1280x720`, collision-halt frame with live HUD)
-- Animated preview: `docs/assets/hero_arm_demo.gif` (`720x405`, `12 FPS`, `1.37 MiB`)
-- Full video excerpt: `examples/real_qnx8_qemu/arm_demo_backup.mp4` (`1280x720 @ 30 FPS`, `9.50 s`)
+## Thumbnail / Gallery & 4-Screenshot Checklist
+- **Thumbnail (Shot 1):** `docs/assets/hero_arm_preview.png` (`1280x720`, 6-DOF collision-halt frame with live QNX HUD)
+- **Shot 2 (Interactive Slab & CoW Explainer):** `https://rajdeepg7000.github.io/dev-zram/` showing the 48-page 4 KiB slab grid after `Freeze Snapshot` + `Overwrite (CoW)` alongside the `16 MiB devb-ram` vs `16 MiB dev-zram` (`2.92x`) bar chart
+- **Shot 3 (Live QNX 8.0 QEMU Terminal):** `uname -a`, `pidin -p dev-zram`, `slog2info` (`procmgr_ability sandbox locked`), `/mnt/zram` `fs-qnx6` mount (`7.82x`), and `test-store-qnx` `6/6` PASS (`runtime_malloc_calls=0`)
+- **Shot 4 (Official `claat` Codelab):** `https://rajdeepg7000.github.io/dev-zram/codelab/` showing the architecture SVG and Step 12 (`devb-ram` baseline & `SIGKILL` crash-restart)
+- **Animated preview / video:** `docs/assets/hero_arm_demo.gif` (`720x405`, `12 FPS`, `1.37 MiB`) & `examples/real_qnx8_qemu/arm_demo_backup.mp4` (`1280x720 @ 30 FPS`, `9.50 s`)
 
 ## Target Tracks & Bonus Prizes
 - **Primary Track:** Low-Level Software

@@ -804,8 +804,8 @@ static void finalize_episode_page(episode_page_t *page, uint32_t rt_prio)
     }
 
     static const char *const subsys_names[6] = {
-        "SAFETY_ISO15066", "ETHERCAT_SYNC", "ENCODER_BISS_C",
-        "KINEMATICS_FK",   "ZRAM_SPSC_REC", "THERMAL_POWER"
+        "SAFETY_TORQUE_MON", "RT_CLOCK_SYNC", "JOINT_ENC_SPI",
+        "KINEMATICS_FK",     "ZRAM_SPSC_REC", "THERMAL_POWER"
     };
     for (unsigned blk = 0; blk < 16U && off + 140U < cap; ++blk) {
         unsigned j = blk % ARM_NUM_JOINTS;
@@ -1479,13 +1479,17 @@ static void bridge_start_episode(arm_ctrl_ctx_t *ctx, const arm_state_pkt_t *ini
     clean_init.flags &= ~ARM_FLAG_RESET_EPISODE;
     plant_mailbox_write(&ctx->plant_mb, &clean_init);
 
+    /* Clear any stale halted status from a prior episode/client before waking Thread 2 */
+    double zero_tau[ARM_NUM_JOINTS] = { 0.0 };
+    cmd_mailbox_write(&ctx->cmd_mb, 0U, 0U, zero_tau, clean_init.q, 0.0, 0.0);
+
     while (sem_trywait(&ctx->rt_stopped_sem) == 0) {
     }
     atomic_store_explicit(&ctx->rt_want_run, 1U, memory_order_release);
     (void)sem_post(&ctx->rt_start_sem);
 
-    /* Wait briefly (up to 40 ms) for 5-tick warmup + RT tick 0 to publish initial tau[6] */
-    for (int wait_ms = 0; wait_ms < 40; ++wait_ms) {
+    /* Wait briefly (up to 100 ms) for 5-tick warmup + RT tick 0 to publish initial tau[6] */
+    for (int wait_ms = 0; wait_ms < 100; ++wait_ms) {
         if (atomic_load_explicit(&ctx->rt_ticks_published, memory_order_acquire) >= 1U) {
             break;
         }

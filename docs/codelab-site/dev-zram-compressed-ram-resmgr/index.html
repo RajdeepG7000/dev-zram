@@ -21,7 +21,7 @@
 </head>
 <body>
   <google-codelab-analytics gaid="" ga4id=""></google-codelab-analytics>
-  <google-codelab codelab-gaid=""
+  <google-codelab home-url="../../" codelab-gaid=""
                   codelab-ga4id=""
                   id="dev-zram-compressed-ram-resmgr"
                   title="Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0"
@@ -34,9 +34,9 @@
 <p class="image-container"><img alt="dev-zram QNX 8.0 Architecture" src="img/ae44cf1ffda4f664.svg"></p>
 <h2 class="checklist" is-upgraded>What you&#39;ll learn</h2>
 <ul class="checklist">
-<li>How to build a static zero-heap multi-threaded QNX 8.0 Resource Manager (<code>ChannelCreate</code>, <code>dispatch_create_channel</code>, <code>resmgr_attach</code>, <code>POOL_FLAG_RESERVE</code>, static 64-slot <code>iofunc_funcs_t</code> OCB pool) and lock down post-attach privileges with <code>procmgr_ability()</code> + native <code><sys/slog2.h></code> logging.</li>
-<li>How to handle <code>_IO_XTYPE_OFFSET</code> (<code>struct _xtype_offset</code>) so concurrent <code>pread()</code> and <code>pwrite()</code> calls never race on <code>ocb->offset</code>.</li>
-<li>How to design a zero-runtime-<code>malloc</code> 4 KiB page store backed by a startup <code>mmap()</code> 12-class slab arena (<code>128..4096 B</code>), stack-allocated <code>liblz4</code> (<code><lz4/lz4.h></code>), pre-warmed <code>libzstd</code> (<code><zstd/zstd.h></code>), 16 <code>PTHREAD_PRIO_INHERIT</code> lock stripes, <code>_NTO_TCTL_RUNMASK</code> core pinning, and microsecond Copy-on-Write (<code>CoW</code>) snapshots.</li>
+<li>How to build a static zero-heap multi-threaded QNX 8.0 Resource Manager (<code>ChannelCreate</code>, <code>dispatch_create_channel</code>, <code>resmgr_attach</code>, <code>POOL_FLAG_RESERVE</code>, static 64-slot <code>iofunc_funcs_t</code> OCB pool) and lock down post-attach privileges with <code>procmgr_ability()</code> + native <code>&lt;sys/slog2.h&gt;</code> logging.</li>
+<li>How to handle <code>_IO_XTYPE_OFFSET</code> (<code>struct _xtype_offset</code>) so concurrent <code>pread()</code> and <code>pwrite()</code> calls never race on <code>ocb-&gt;offset</code>.</li>
+<li>How to design a zero-runtime-<code>malloc</code> 4 KiB page store backed by a startup <code>mmap()</code> 12-class slab arena (<code>128..4096 B</code>), stack-allocated <code>liblz4</code> (<code>&lt;lz4/lz4.h&gt;</code>), pre-warmed <code>libzstd</code> (<code>&lt;zstd/zstd.h&gt;</code>), 16 <code>PTHREAD_PRIO_INHERIT</code> lock stripes, <code>_NTO_TCTL_RUNMASK</code> core pinning, and microsecond Copy-on-Write (<code>CoW</code>) snapshots.</li>
 <li>How to satisfy <code>devb-loopback</code> and <code>io-blk.so</code> contracts (<code>IOFUNC_PC_SYNC_IO</code>, <code>io_sync</code>, <code>S_IFREG</code> geometry, <code>DCMD_CAM_DEVINFO</code>, <code>SH_DENYNO</code>) to mount a power-safe <strong><code>fs-qnx6.so</code></strong> filesystem at <code>/mnt/zram</code>.</li>
 <li>How to write, cross-compile with <code>qcc</code>, and test your own Copy-on-Write snapshot C client (<code>examples/hello_cow_snap.c</code>) and decode <code>tracelogger</code> <code>.kev</code> kernel traces with <code>traceprinter</code>.</li>
 <li>How to benchmark honestly against QNX&#39;s stock <code>devb-ram</code> with the same reserved RAM, and how a QNX user-space driver survives <code>SIGKILL</code> and restarts without disturbing a real-time loop.</li>
@@ -57,8 +57,9 @@
   build-essential liblz4-dev libzstd-dev lz4 ffmpeg git openssh-client \
   python3 python3-venv nodejs npm qemu-system-x86
 </code></pre>
-<p>Source your QNX SDP 8.0 environment and run the preflight checker:</p>
-<pre><code language="language-bash" class="language-bash">cd ~/projects/dev-zram
+<p>Clone the repository into a native Linux directory, source your QNX SDP 8.0 environment, and run the preflight checker:</p>
+<pre><code language="language-bash" class="language-bash">git clone https://github.com/RajdeepG7000/dev-zram.git ~/projects/dev-zram
+cd ~/projects/dev-zram
 set +u
 source ~/qnx800/qnxsdp-env.sh
 set -u
@@ -72,7 +73,7 @@ set -u
       </google-codelab-step>
     
       <google-codelab-step label="Static Resource Manager Skeleton &amp; Privilege Lockdown" duration="5">
-        <p>In <code>src/dev_zram.c</code>, <code>dev-zram</code> creates a microkernel channel via <code>ChannelCreate()</code>, binds a static 64-slot Open Context Block (<code>OCB</code>) bitmap allocator via <code>iofunc_funcs_t</code> so <code>open()</code>/<code>close()</code> never invoke <code>libc</code> <code>calloc</code>/<code>free</code>, attaches <code>/dev/zram0</code>, <code>/dev/zram0.snap</code>, and <code>/dev/zram0.stats</code>, reserves all worker threads upfront with <code>POOL_FLAG_RESERVE</code>, logs to <code>slogger2</code> (<code><sys/slog2.h></code>), and locks down root capabilities via <code>procmgr_ability()</code>:</p>
+        <p>In <code>src/dev_zram.c</code>, <code>dev-zram</code> creates a microkernel channel via <code>ChannelCreate()</code>, binds a static 64-slot Open Context Block (<code>OCB</code>) bitmap allocator via <code>iofunc_funcs_t</code> so <code>open()</code>/<code>close()</code> never invoke <code>libc</code> <code>calloc</code>/<code>free</code>, attaches <code>/dev/zram0</code>, <code>/dev/zram0.snap</code>, and <code>/dev/zram0.stats</code>, reserves all worker threads upfront with <code>POOL_FLAG_RESERVE</code>, logs to <code>slogger2</code> (<code>&lt;sys/slog2.h&gt;</code>), and locks down root capabilities via <code>procmgr_ability()</code>:</p>
 <pre><code language="language-c" class="language-c">static const iofunc_funcs_t g_zram_ocb_funcs = {
     _IOFUNC_NFUNCS,
     zram_ocb_calloc, /* 64-slot static bitmap OCB pool: 0 heap calls */
@@ -100,7 +101,7 @@ procmgr_ability(0,
       </google-codelab-step>
     
       <google-codelab-step label="Handling io_read and io_write with _IO_XTYPE_OFFSET" duration="4">
-        <p>When a client calls <code>read(fd, buf, n)</code> or <code>write(fd, buf, n)</code>, QNX sends <code>_IO_XTYPE_NONE</code> and advances <code>ocb->offset</code>. When a multi-threaded client calls <code>pread(fd, buf, n, off)</code> or <code>pwrite(fd, buf, n, off)</code>, QNX sets <code>_IO_XTYPE_OFFSET</code> in <code>msg->i.xtype</code> and places a <code>struct _xtype_offset</code> header immediately after <code>msg->i</code> (using <code>ctp->offset + sizeof(msg->i)</code> when reading combined messages via <code>resmgr_msgread()</code>):</p>
+        <p>When a client calls <code>read(fd, buf, n)</code> or <code>write(fd, buf, n)</code>, QNX sends <code>_IO_XTYPE_NONE</code> and advances <code>ocb-&gt;offset</code>. When a multi-threaded client calls <code>pread(fd, buf, n, off)</code> or <code>pwrite(fd, buf, n, off)</code>, QNX sets <code>_IO_XTYPE_OFFSET</code> in <code>msg-&gt;i.xtype</code> and places a <code>struct _xtype_offset</code> header immediately after <code>msg-&gt;i</code> (using <code>ctp-&gt;offset + sizeof(msg-&gt;i)</code> when reading combined messages via <code>resmgr_msgread()</code>):</p>
 <pre><code language="language-c" class="language-c">unsigned xtype = msg-&gt;i.xtype &amp; _IO_XTYPE_MASK;
 off64_t req_offset = 0;
 bool update_ocb = false;
@@ -140,9 +141,9 @@ if (update_ocb) {
 <p>Each full-page 4 KiB write runs compression <strong>outside</strong> the stripe mutex before locking for an O(1) slot swap:</p>
 <ol type="1">
 <li><strong>Zero-Page Deduplication (</strong><strong><code>ZRAM_PAGE_ZERO</code></strong><strong>):</strong> A 64-bit word scan checks whether all 4,096 bytes are zero (<code>0</code> slab bytes consumed).</li>
-<li><strong>Stack </strong><strong><code>liblz4</code></strong><strong> Fast Path (</strong><strong><code>ZRAM_PAGE_COMPRESSED</code></strong><strong>):</strong> Calls <code>LZ4_compress_fast_extState()</code> using a stack-allocated <code>LZ4_stream_t</code> (<code><lz4/lz4.h></code>). Payloads <code>< 4032</code> bytes claim the smallest matching slab class.</li>
-<li><strong>Raw Fallback (</strong><strong><code>ZRAM_PAGE_RAW</code></strong><strong>):</strong> Already-compressed media (PNG/JPEG, H.264) or high-entropy streams (<code>>= 4032</code> bytes) claim a <code>4096 B</code> slab slot with zero header expansion.</li>
-<li><strong>CoW-Safe Idle </strong><strong><code>libzstd</code></strong><strong> Compaction (</strong><strong><code>ZRAM_PAGE_ZSTD</code></strong><strong>):</strong> Under <code>--bg-zstd</code>, a Priority-8 background thread uses pre-allocated <code>ZSTD_CCtx</code> / <code>ZSTD_DCtx</code> contexts (<code><zstd/zstd.h></code>, level 3) with the stripe lock dropped, skipping <code>ZRAM_SLOT_BLOB_SHARED</code> slots so background compaction never breaks Copy-on-Write sharing with <code>/dev/zram0.snap</code>.</li>
+<li><strong>Stack </strong><strong><code>liblz4</code></strong><strong> Fast Path (</strong><strong><code>ZRAM_PAGE_COMPRESSED</code></strong><strong>):</strong> Calls <code>LZ4_compress_fast_extState()</code> using a stack-allocated <code>LZ4_stream_t</code> (<code>&lt;lz4/lz4.h&gt;</code>). Payloads <code>&lt; 4032</code> bytes claim the smallest matching slab class.</li>
+<li><strong>Raw Fallback (</strong><strong><code>ZRAM_PAGE_RAW</code></strong><strong>):</strong> Already-compressed media (PNG/JPEG, H.264) or high-entropy streams (<code>&gt;= 4032</code> bytes) claim a <code>4096 B</code> slab slot with zero header expansion.</li>
+<li><strong>CoW-Safe Idle </strong><strong><code>libzstd</code></strong><strong> Compaction (</strong><strong><code>ZRAM_PAGE_ZSTD</code></strong><strong>):</strong> Under <code>--bg-zstd</code>, a Priority-8 background thread uses pre-allocated <code>ZSTD_CCtx</code> / <code>ZSTD_DCtx</code> contexts (<code>&lt;zstd/zstd.h&gt;</code>, level 3) with the stripe lock dropped, skipping <code>ZRAM_SLOT_BLOB_SHARED</code> slots so background compaction never breaks Copy-on-Write sharing with <code>/dev/zram0.snap</code>.</li>
 </ol>
 <p><em>(Note on </em></p>
 <p><em><code>16</code></em></p>
@@ -161,7 +162,7 @@ if (update_ocb) {
 <p><em> our 4-thread pool while cutting device-wide snapshot kernel traps </em></p>
 <p><em><code>4x</code></em></p>
 <p><em>, keeping CoW snapshots </em></p>
-<p><em><code>< 50 us</code></em></p>
+<p><em><code>&lt; 50 us</code></em></p>
 <p><em> worst-case measured: </em></p>
 <p><em><code>1 us</code></em></p>
 <p><em> idle, </em></p>
@@ -173,14 +174,14 @@ if (update_ocb) {
 <p><em> in the arm episode, </em></p>
 <p><em><code>46 us</code></em></p>
 <p><em> under 162k-write saturation.)</em></p>
-<aside class="special"><p><strong>Scope of caller-priority awareness:</strong> On direct writes to <code>/dev/zram0</code>, <code>zram_io_write</code> reads <code>ctp->info.priority</code> (<code>>= --rt-prio-cutoff</code>, default <code>15</code>) to count real-time fast-path writes (<code>rt_fastpath_writes</code>). Writes routed through a mounted filesystem (<code>/mnt/zram</code>) arrive from <code>devb-loopback</code> / <code>io-blk.so</code> worker threads and carry the block driver&#39;s priority rather than the original caller&#39;s priority.</p>
+<aside class="special"><p><strong>Scope of caller-priority awareness:</strong> On direct writes to <code>/dev/zram0</code>, <code>zram_io_write</code> reads <code>ctp-&gt;info.priority</code> (<code>&gt;= --rt-prio-cutoff</code>, default <code>15</code>) to count real-time fast-path writes (<code>rt_fastpath_writes</code>). Writes routed through a mounted filesystem (<code>/mnt/zram</code>) arrive from <code>devb-loopback</code> / <code>io-blk.so</code> worker threads and carry the block driver&#39;s priority rather than the original caller&#39;s priority.</p>
 </aside>
 
 
       </google-codelab-step>
     
       <google-codelab-step label="Implementing devctl Commands and Live Stats" duration="4">
-        <p><code>include/zram_protocol.h</code> defines typed <code><devctl.h></code> control codes using <code>__DIOF</code>, <code>__DIOT</code>, <code>__DIOTF</code>, and <code>__DION</code>:</p>
+        <p><code>include/zram_protocol.h</code> defines typed <code>&lt;devctl.h&gt;</code> control codes using <code>__DIOF</code>, <code>__DIOT</code>, <code>__DIOTF</code>, and <code>__DION</code>:</p>
 <pre><code language="language-c" class="language-c">#ifdef __QNX__
 #define ZRAM_DCMD_CLASS         _DCMD_MISC
 #define DCMD_ZRAM_GET_STATS     __DIOF(ZRAM_DCMD_CLASS,  0x40, zram_stats_t)
@@ -310,7 +311,7 @@ dev_zram.1228823 main  105 dev-zram: CoW snapshot gen=1 pages_ref=1256 latency_u
         <p>To mount QNX&#39;s power-safe <strong><code>fs-qnx6.so</code></strong> filesystem atop <code>/dev/zram0</code> via <strong><code>devb-loopback</code></strong>, four <code>io-blk.so</code> contracts in <code>src/dev_zram.c</code> work together:</p>
 <ol type="1">
 <li><strong><code>IOFUNC_PC_SYNC_IO</code></strong><strong> and </strong><strong><code>io_sync</code></strong><strong>: </strong><code>devb-loopback</code> validates <code>fpathconf(_PC_SYNC_IO)</code> and calls <code>fsync()</code> during <code>setupfd()</code>. Returning <code>EOK</code> from <code>io_sync</code> prevents read-only fallback or <code>EINVAL</code>.</li>
-<li><strong><code>S_IFREG</code></strong><strong> geometry and </strong><strong><code>DCMD_CAM_DEVINFO</code></strong><strong>:</strong> Advertising <code>S_IFREG | 0660</code> with <code>st_blocks = disksize_bytes / 512</code> and handling <code>DCMD_CAM_DEVINFO</code> (<code>DEV_NON_ROTATING</code>, 4096-byte sectors) avoids <code>devb-loopback</code>&#39;s <code>S_IFBLK</code> <code>st_size >> 9</code> miscalculation.</li>
+<li><strong><code>S_IFREG</code></strong><strong> geometry and </strong><strong><code>DCMD_CAM_DEVINFO</code></strong><strong>:</strong> Advertising <code>S_IFREG | 0660</code> with <code>st_blocks = disksize_bytes / 512</code> and handling <code>DCMD_CAM_DEVINFO</code> (<code>DEV_NON_ROTATING</code>, 4096-byte sectors) avoids <code>devb-loopback</code>&#39;s <code>S_IFBLK</code> <code>st_size &gt;&gt; 9</code> miscalculation.</li>
 <li><strong>512-byte sector-0 boot probe:</strong> Supporting sub-page <code>_IO_XTYPE_OFFSET</code> reads (<code>pread(fd, buf, 512, 0)</code>) and multi-IOV scatter-gather transfers satisfies <code>mkqnx6fs</code> and <code>io-blk</code> cache flushes.</li>
 <li><strong><code>SH_DENYNO</code></strong><strong> concurrent access:</strong> Allows <code>zramctl status /dev/zram0</code> to query compression metrics (<code>7.82x</code> payload ratio / <code>83.71%</code> fewer slab bytes than logical data in <code>qnx6_mount_verify.txt</code>) while <code>/mnt/zram</code> remains mounted.</li>
 </ol>
@@ -320,6 +321,7 @@ export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
 
 devb-loopback blk cache=512k,vnode=256,ncache=256,delwri=0 \
   loopback nio=0,denyno,blksz=4096,fd=/dev/zram0 &amp;
+sleep 1
 mkqnx6fs -q /dev/lo0
 mount -t qnx6 /dev/lo0 /mnt/zram
 df -k /mnt/zram
@@ -333,7 +335,14 @@ df -k /mnt/zram
       <google-codelab-step label="Tracing IPC with tracelogger and traceprinter" duration="3">
         <p>When <code>dev-zram</code> starts with <code>--trace</code>, <code>zram_io_read</code>, <code>zram_io_write</code>, and <code>zram_io_devctl</code> emit user trace events into <code>procnto-smp-instr</code>&#39;s ring buffer via <code>TraceEvent(_NTO_TRACE_INSERTUSRSTREVENT, ...)</code>.</p>
 <p>Capture a 2-second <code>.kev</code> kernel trace on the QNX 8.0 guest while running I/O, then decode it on the host with <code>traceprinter</code>:</p>
-<pre><code language="language-bash" class="language-bash"># On QNX 8.0 target:
+<pre><code language="language-bash" class="language-bash"># On QNX 8.0 target (unmount /mnt/zram first and restart dev-zram with --trace):
+export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:$PATH
+export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}
+umount -f /mnt/zram 2&gt;/dev/null || true
+slay -f devb-loopback dev-zram 2&gt;/dev/null || true
+sleep 1
+/tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --trace --daemon
+
 /system/bin/tracelogger -w -n 0 -F 2 -s 2 -f /dev/shmem/zram_trace.kev &amp;
 /tmp/zram-bench --device /dev/zram0 --json /tmp/zram_bench_trace.json
 wait
@@ -362,13 +371,19 @@ t:0x1280fad58b CPU:00 KER_CALL :MSG_REPLYV/15    ret_val:0
 ./scripts/verify_crash_isolation.sh      # 2x SIGKILL while a 500 Hz loop runs on Core 1
 </code></pre>
 <p>To try the baseline by hand on the target, start a <code>16 MiB</code> <code>devb-ram</code> (<code>capacity</code> is in 512-byte blocks) and a <code>16 MiB</code>-limited <code>dev-zram</code>, then fill each with the same real file until it is full using <code>zram-bench --raw-bench</code>, which makes no <code>zram</code>-specific <code>devctl()</code> calls:</p>
-<pre><code language="language-sh" class="language-sh">slog2info &gt; /tmp/payload_slog2.bin   # real QNX log data as the fill source
+<pre><code language="language-sh" class="language-sh">export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:$PATH
+export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}
+
+slog2info &gt; /tmp/payload_slog2.bin   # real QNX log data as the fill source
 ls /dev/hd*                      # note existing disks; never write to the root disk /dev/hd0
 devb-ram blk cache=512k,delwri=0 ram capacity=32768 &amp;
+sleep 1
 ls /dev/hd*                      # the NEW node is devb-ram (/dev/hd1 on the codelab QEMU image)
 
 zram-bench --raw-bench /dev/hd1 --file /tmp/payload_slog2.bin --fill-enospc --output /tmp/devbram_fill.json
 
+slay -f devb-ram dev-zram 2&gt;/dev/null || true
+sleep 1
 dev-zram --device /dev/zram0 --size 128M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --daemon
 zram-bench --raw-bench /dev/zram0 --file /tmp/payload_slog2.bin --fill-enospc --output /tmp/zram_fill.json
 </code></pre>
@@ -383,23 +398,24 @@ zram-bench --raw-bench /dev/zram0 --file /tmp/payload_slog2.bin --fill-enospc --
 <tr><td colspan="1" rowspan="1"><p>Live QNX <code>slog2info</code> logs</p>
 </td><td colspan="1" rowspan="1"><p><code>16.0 MiB</code></p>
 </td><td colspan="1" rowspan="1"><p><strong><code>46.64 MiB</code></strong><strong> (</strong><strong><code>2.92x</code></strong><strong>)</strong></p>
-</td><td colspan="1" rowspan="1"><p><code>104.87 -> 111.57 MB/s</code> (<code>+6.39%</code>)</p>
-</td><td colspan="1" rowspan="1"><p><code>137.39 -> 119.85 MB/s</code> (<code>-12.77%</code>)</p>
+</td><td colspan="1" rowspan="1"><p><code>104.87 -&gt; 111.57 MB/s</code> (<code>+6.39%</code>)</p>
+</td><td colspan="1" rowspan="1"><p><code>137.39 -&gt; 119.85 MB/s</code> (<code>-12.77%</code>)</p>
 </td></tr>
 <tr><td colspan="1" rowspan="1"><p>Mixed <code>slog2</code> + trace + <code>procnto-smp-instr</code> ELF</p>
 </td><td colspan="1" rowspan="1"><p><code>16.0 MiB</code></p>
 </td><td colspan="1" rowspan="1"><p><strong><code>27.12 MiB</code></strong><strong> (</strong><strong><code>1.70x</code></strong><strong>)</strong></p>
-</td><td colspan="1" rowspan="1"><p><code>113.57 -> 90.70 MB/s</code> (<code>-20.14%</code>)</p>
-</td><td colspan="1" rowspan="1"><p><code>137.25 -> 122.86 MB/s</code> (<code>-10.48%</code>)</p>
+</td><td colspan="1" rowspan="1"><p><code>113.57 -&gt; 90.70 MB/s</code> (<code>-20.14%</code>)</p>
+</td><td colspan="1" rowspan="1"><p><code>137.25 -&gt; 122.86 MB/s</code> (<code>-10.48%</code>)</p>
 </td></tr>
 </table>
 <p>Now kill the driver. Because <code>dev-zram</code> is an ordinary QNX process, <code>SIGKILL</code> affects only that process; clients see a clean error, and a restart brings <code>/dev/zram0</code> back:</p>
 <pre><code language="language-sh" class="language-sh">slay -f -s SIGKILL dev-zram
+sleep 0.2
 ls /dev/zram0*                   # gone: the pathname registrations vanish with the process
 dev-zram --device /dev/zram0 --size 64M --mem-limit 16M --bg-zstd --runmask 0x1 --daemon
 ls /dev/zram0*                   # back online
 </code></pre>
-<p>In <code>examples/real_qnx8_qemu/crash_isolation_report.json</code>, <code>2</code> forced crashes (<code>dev-zram</code> PIDs <code>1228822 -> 1658904 -> 2121752</code>) recovered in <code>21.76 ms</code> and <code>22.75 ms</code> (mean <code>22.26 ms</code>) with <code>post_restart_io_verified = true</code> and <code>kernel_panic = false</code>, while the Core-1 <code>500 Hz</code> loop recorded <strong><code>0</code></strong></p>
+<p>In <code>examples/real_qnx8_qemu/crash_isolation_report.json</code>, <code>2</code> forced crashes (<code>dev-zram</code> PIDs <code>1228822 -&gt; 1658904 -&gt; 2121752</code>) recovered in <code>21.76 ms</code> and <code>22.75 ms</code> (mean <code>22.26 ms</code>) with <code>post_restart_io_verified = true</code> and <code>kernel_panic = false</code>, while the Core-1 <code>500 Hz</code> loop recorded <strong><code>0</code></strong></p>
 <p><strong> deadline misses</strong> (<code>p50 = 43.46 us</code>, <code>p99 = 212.79 us</code>, <code>max = 1,068.85 us</code>).</p>
 <p>The native unit run (<code>examples/real_qnx8_qemu/qnx_target_unit_tests.txt</code>) ends with:</p>
 <pre><code language="language-text" class="language-text">       -&gt; PASS: 50,000 ops | classes=12/12 | enospc_reclaims=286 | slab=262144/262144B (100% refill -&gt; 0B reset) | runtime_malloc_calls=0 | glibc_heap_delta=0B
@@ -413,12 +429,33 @@ ls /dev/zram0*                   # back online
         <p><code>tools/qnx_arm_rt_ctrl.c</code> and <code>demos/physical_ai_arm/</code> demonstrate how a hard real-time loop stays isolated on Core 1 while streaming simulated 6-DOF robot episodes into <code>dev-zram</code> on Core 0:</p>
 <ul>
 <li><strong>Thread 1 (Network Bridge, </strong><strong><code>SCHED_OTHER</code></strong><strong> Priority 10, Core 0):</strong> Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (<code>100 Hz</code>).</li>
-<li><strong>Thread 2 (Wired QNX Control Loop, </strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 25, </strong><strong><code>500 Hz</code></strong><strong>, </strong><strong><code>--rt-core 1</code></strong><strong>):</strong> Wires memory with <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code> + stack/buffer prefaulting, performs <strong>zero socket, file, or </strong><strong><code>snprintf</code></strong><strong> I/O</strong>, and pushes 256-byte binary headers into a lock-free SPSC ring (<code>2,995</code> frames @ <code>500 Hz</code>, <code>p50=45.80 us</code>, <code>p99=188.69 us</code>, <code>max=1,073.56 us < 2,000 us</code>, <code>0</code> missed deadlines, <code>0</code> SPSC drops, <code>0.17 us</code> QNX-internal halt when a simulated rail-mounted safety bumper contacts the arm at <code>t=3.99 s</code>; A/B isolation <code>p99</code> delta <code>+8.90 us</code> under <code>162,816</code> Core-0 writes + <code>20,096</code> reads, measured on QNX 8.0 QEMU + KVM).</li>
-<li><strong>Thread 3 (Recorder, </strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 16, Core 0):</strong> Formats the 4 KiB CRC32 frames, writes directly to <code>/dev/zram0</code> (<code>2,995/2,995</code> <code>rt_fastpath_writes</code>, <code>8,388,608 B -> 1,992,179 B</code> = <code>4.21x</code>, <code>0 B</code> flash), and triggers <code>DCMD_ZRAM_SNAPSHOT</code> (<code>15.0 us</code>, <code>947</code> CoW faults) on collision so <code>1,500</code> pre-collision frames replay byte-exact from <code>/dev/zram0.snap</code> (captured in <code>examples/real_qnx8_qemu/arm_demo_backup.mp4</code>: <code>1280x720 @ 30 FPS</code>, <code>9.50 s</code>, <code>285</code> frames, <code>0.98 MiB</code>).</li>
+<li><strong>Thread 2 (Wired QNX Control Loop, </strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 25, </strong><strong><code>500 Hz</code></strong><strong>, </strong><strong><code>--rt-core 1</code></strong><strong>):</strong> Wires memory with <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code> + stack/buffer prefaulting, performs <strong>zero socket, file, or </strong><strong><code>snprintf</code></strong><strong> I/O</strong>, and pushes 256-byte binary headers into a lock-free SPSC ring (<code>2,995</code> frames @ <code>500 Hz</code>, <code>p50=45.80 us</code>, <code>p99=188.69 us</code>, <code>max=1,073.56 us &lt; 2,000 us</code>, <code>0</code> missed deadlines, <code>0</code> SPSC drops, <code>0.17 us</code> QNX-internal halt when a simulated rail-mounted safety bumper contacts the arm at <code>t=3.99 s</code>; A/B isolation <code>p99</code> delta <code>+8.90 us</code> under <code>162,816</code> Core-0 writes + <code>20,096</code> reads, measured on QNX 8.0 QEMU + KVM).</li>
+<li><strong>Thread 3 (Recorder, </strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 16, Core 0):</strong> Formats the 4 KiB CRC32 frames, writes directly to <code>/dev/zram0</code> (<code>2,995/2,995</code> <code>rt_fastpath_writes</code>, <code>8,388,608 B -&gt; 1,992,179 B</code> = <code>4.21x</code>, <code>0 B</code> flash), and triggers <code>DCMD_ZRAM_SNAPSHOT</code> (<code>15.0 us</code>, <code>947</code> CoW faults) on collision so <code>1,500</code> pre-collision frames replay byte-exact from <code>/dev/zram0.snap</code> (captured in <code>examples/real_qnx8_qemu/arm_demo_backup.mp4</code>: <code>1280x720 @ 30 FPS</code>, <code>9.50 s</code>, <code>285</code> frames, <code>0.98 MiB</code>).</li>
 </ul>
 <pre><code language="language-bash" class="language-bash">./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify
 cd ~/projects/dev-zram/web &amp;&amp; npm install &amp;&amp; npm run dev
 </code></pre>
+<p><em>(In live interactive GUI mode — running </em></p>
+<p><em><code>./demos/physical_ai_arm/run_physical_ai_demo.sh</code></em></p>
+<p><em> with a display attached — use </em></p>
+<p><em><code>[6]</code></em></p>
+<p><em> Slide Rail Hazard, </em></p>
+<p><em><code>[7]</code></em></p>
+<p><em> Replay </em></p>
+<p><em><code>/dev/zram0.snap</code></em></p>
+<p><em>, </em></p>
+<p><em><code>[8]</code></em></p>
+<p><em> Reset, and </em></p>
+<p><em><code>[9]</code></em></p>
+<p><em> Pause inside the 3D window, or </em></p>
+<p><em><code>c</code></em></p>
+<p><em>/</em></p>
+<p><em><code>r</code></em></p>
+<p><em>/</em></p>
+<p><em><code>x</code></em></p>
+<p><em>/</em></p>
+<p><em><code>p</code></em></p>
+<p><em> in the terminal.)</em></p>
 
 
       </google-codelab-step>
@@ -431,7 +468,7 @@ cd ~/projects/dev-zram/web &amp;&amp; npm install &amp;&amp; npm run dev
 <h2 is-upgraded>Choosing the right workloads for <code>dev-zram</code></h2>
 <ul>
 <li><strong>Strong fit:</strong> Structured <code>slog2</code> logs, <code>.kev</code> and decoded kernel traces, CAN/sensor telemetry frames, ELF binaries, crash core dumps (<code>dumper</code>), and state/trajectory ring buffers.</li>
-<li><strong>Poor fit (</strong><strong><code>~1.0x</code></strong><strong>):</strong> Already-compressed camera JPEG frames, PNGs, H.264/H.265 video streams, or encrypted archives — <code>dev-zram</code> detects <code>>= 4032 B</code> LZ4 output and stores these in raw 4 KiB slab slots without size expansion, but they add no capacity beyond <code>devb-ram</code>.</li>
+<li><strong>Poor fit (</strong><strong><code>~1.0x</code></strong><strong>):</strong> Already-compressed camera JPEG frames, PNGs, H.264/H.265 video streams, or encrypted archives — <code>dev-zram</code> detects <code>&gt;= 4032 B</code> LZ4 output and stores these in raw 4 KiB slab slots without size expansion, but they add no capacity beyond <code>devb-ram</code>.</li>
 </ul>
 <h2 is-upgraded>Trying <code>aarch64le</code> hardware</h2>
 <p>The <code>aarch64le</code> binaries are cross-compiled cleanly (e.g., for Raspberry Pi 5), but this codelab runtime-verifies on QNX OS 8.0 <code>x86_64</code> QEMU + KVM only. To experiment on an <code>aarch64le</code> QNX OS 8.0 board, copy <code>build/aarch64le/{dev-zram,zramctl,zram-bench,hello-cow-snap,test-store-qnx}</code> (or integrate <code>packaging/dev_zram_ifs.build</code> into <code>mkifs</code>), run <code>test-store-qnx</code> first, and re-measure timings on your hardware rather than reusing the QEMU numbers.</p>

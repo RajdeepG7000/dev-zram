@@ -48,9 +48,10 @@ sudo apt-get update && sudo apt-get install -y \
   python3 python3-venv nodejs npm qemu-system-x86
 ```
 
-Source your QNX SDP 8.0 environment and run the preflight checker:
+Clone the repository into a native Linux directory, source your QNX SDP 8.0 environment, and run the preflight checker:
 
 ```bash
+git clone https://github.com/RajdeepG7000/dev-zram.git ~/projects/dev-zram
 cd ~/projects/dev-zram
 set +u
 source ~/qnx800/qnxsdp-env.sh
@@ -313,6 +314,7 @@ export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
 
 devb-loopback blk cache=512k,vnode=256,ncache=256,delwri=0 \
   loopback nio=0,denyno,blksz=4096,fd=/dev/zram0 &
+sleep 1
 mkqnx6fs -q /dev/lo0
 mount -t qnx6 /dev/lo0 /mnt/zram
 df -k /mnt/zram
@@ -329,7 +331,14 @@ When `dev-zram` starts with `--trace`, `zram_io_read`, `zram_io_write`, and `zra
 Capture a 2-second `.kev` kernel trace on the QNX 8.0 guest while running I/O, then decode it on the host with `traceprinter`:
 
 ```bash
-# On QNX 8.0 target:
+# On QNX 8.0 target (unmount /mnt/zram first and restart dev-zram with --trace):
+export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:$PATH
+export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}
+umount -f /mnt/zram 2>/dev/null || true
+slay -f devb-loopback dev-zram 2>/dev/null || true
+sleep 1
+/tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --trace --daemon
+
 /system/bin/tracelogger -w -n 0 -F 2 -s 2 -f /dev/shmem/zram_trace.kev &
 /tmp/zram-bench --device /dev/zram0 --json /tmp/zram_bench_trace.json
 wait
@@ -367,13 +376,19 @@ Run the three automated proofs from your host:
 To try the baseline by hand on the target, start a `16 MiB` `devb-ram` (`capacity` is in 512-byte blocks) and a `16 MiB`-limited `dev-zram`, then fill each with the same real file until it is full using `zram-bench --raw-bench`, which makes no `zram`-specific `devctl()` calls:
 
 ```sh
+export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:$PATH
+export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:${LD_LIBRARY_PATH:-}
+
 slog2info > /tmp/payload_slog2.bin   # real QNX log data as the fill source
 ls /dev/hd*                      # note existing disks; never write to the root disk /dev/hd0
 devb-ram blk cache=512k,delwri=0 ram capacity=32768 &
+sleep 1
 ls /dev/hd*                      # the NEW node is devb-ram (/dev/hd1 on the codelab QEMU image)
 
 zram-bench --raw-bench /dev/hd1 --file /tmp/payload_slog2.bin --fill-enospc --output /tmp/devbram_fill.json
 
+slay -f devb-ram dev-zram 2>/dev/null || true
+sleep 1
 dev-zram --device /dev/zram0 --size 128M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --daemon
 zram-bench --raw-bench /dev/zram0 --file /tmp/payload_slog2.bin --fill-enospc --output /tmp/zram_fill.json
 ```
@@ -389,6 +404,7 @@ Now kill the driver. Because `dev-zram` is an ordinary QNX process, `SIGKILL` af
 
 ```sh
 slay -f -s SIGKILL dev-zram
+sleep 0.2
 ls /dev/zram0*                   # gone: the pathname registrations vanish with the process
 dev-zram --device /dev/zram0 --size 64M --mem-limit 16M --bg-zstd --runmask 0x1 --daemon
 ls /dev/zram0*                   # back online
@@ -416,6 +432,8 @@ Duration: 2:00
 ./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify
 cd ~/projects/dev-zram/web && npm install && npm run dev
 ```
+
+*(In live interactive GUI mode — running `./demos/physical_ai_arm/run_physical_ai_demo.sh` with a display attached — use `[6]` Slide Rail Hazard, `[7]` Replay `/dev/zram0.snap`, `[8]` Reset, and `[9]` Pause inside the 3D window, or `c`/`r`/`x`/`p` in the terminal.)*
 
 ## Wrap-Up and Next Steps
 Duration: 2:00

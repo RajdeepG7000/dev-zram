@@ -82,7 +82,7 @@ fi
 
 echo "=== Deploying qnx-arm-rt-ctrl to QNX 8.0 target (${TARGET_USER}@${TARGET_HOST}:${TARGET_PORT}) ==="
 ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
-  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; mkdir -p /tmp/qnx_stage/lib"
+  "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; umount -f /mnt/zram >/dev/null 2>&1 || true; slay -f devb-loopback >/dev/null 2>&1 || true; slay -f qnx-arm-rt-ctrl >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; sleep 0.3; rm -f /tmp/dev-zram /tmp/qnx-arm-rt-ctrl; mkdir -p /tmp/qnx_stage/lib"
 
 scp "${SCP_OPTS[@]}" \
   "${ARM_BUILD_DIR}/qnx-arm-rt-ctrl" \
@@ -90,7 +90,7 @@ scp "${SCP_OPTS[@]}" \
 
 # Stage libzstd.so.1 and liblz4.so.1 if present in QNX SDP 8.0 target tree and missing on guest
 for libname in libzstd.so.1 liblz4.so.1; do
-  LIB_PATH="$HOME/qnx800/target/qnx/x86_64/usr/lib/${libname}"
+  LIB_PATH="${QNX_TARGET:-$HOME/qnx800/target/qnx}/x86_64/usr/lib/${libname}"
   if [ -f "${LIB_PATH}" ]; then
     if ! ssh -n "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" "[ -f /tmp/qnx_stage/lib/${libname} ]" >/dev/null 2>&1; then
       scp "${SCP_OPTS[@]}" "${LIB_PATH}" "${TARGET_USER}@${TARGET_HOST}:/tmp/qnx_stage/lib/${libname}"

@@ -55,6 +55,21 @@ elif ! ssh -n -o ConnectTimeout=2 "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST
   exit 1
 fi
 
+TMP_KEV=""
+TMP_TXT=""
+cleanup() {
+  local rc=$?
+  set +e
+  [ -n "${TMP_KEV}" ] && rm -f "${TMP_KEV}"
+  [ -n "${TMP_TXT}" ] && rm -f "${TMP_TXT}"
+  if [ "${rc}" -ne 0 ]; then
+    ssh -n -o ConnectTimeout=3 "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
+      "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; umount -f /mnt/zram >/dev/null 2>&1 || true; slay -f devb-loopback >/dev/null 2>&1 || true; slay -f tracelogger >/dev/null 2>&1 || true; slay -f zram-bench >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; rm -f /dev/shmem/zram_trace.kev /tmp/zram_bench_trace.json /tmp/zram_bench_report.json /tmp/slog2_seed.txt /tmp/slog2_chunk.txt" >/dev/null 2>&1 || true
+  fi
+  exit "${rc}"
+}
+trap cleanup EXIT INT TERM
+
 mkdir -p "${OUT_DIR}"
 
 echo "=== Preparing QNX 8.0 target, staging SDP 8.0 libs/tools, and deploying binaries ==="
@@ -280,7 +295,6 @@ REMOTE_TRACE
 
 TMP_KEV="$(mktemp /tmp/zram_trace.XXXXXX.kev)"
 TMP_TXT="$(mktemp /tmp/zram_trace.XXXXXX.txt)"
-trap 'rm -f "${TMP_KEV}" "${TMP_TXT}"' EXIT
 
 scp "${SCP_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}:/dev/shmem/zram_trace.kev" "${TMP_KEV}"
 

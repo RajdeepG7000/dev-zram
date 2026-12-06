@@ -5,7 +5,7 @@
 [![Target OS](https://img.shields.io/badge/Target-QNX%20OS%208.0-0ea5e9)](#toolchain--evidence-of-qnx-80-use)
 [![Toolchain](https://img.shields.io/badge/QNX%20SDP%208.0-qcc%2012.2.0-2dd4bf)](#toolchain--evidence-of-qnx-80-use)
 [![Runtime Verified](https://img.shields.io/badge/Runtime--verified-x86__64%20QEMU%20%2B%20KVM-818cf8)](#honest-scope--limitations)
-[![Allocator](https://img.shields.io/badge/Runtime%20malloc()-0%20Calls-f59e0b)](#6-rtos-design-realities--how-dev-zram-handles-them)
+[![Allocator](https://img.shields.io/badge/Runtime%20malloc%28%29-0%20Calls-f59e0b)](#6-rtos-design-realities--how-dev-zram-handles-them)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399)](LICENSE)
 
 ![dev-zram Live QNX 8.0 6-DOF Arm & CoW Snapshot Replay](docs/assets/hero_arm_demo.gif)
@@ -33,23 +33,22 @@
 
 ## Code Map
 
-- **Core Resource Manager & Backing Store (`src/`, `include/` — `3,465` -> `3,448` lines):**
-  - [`src/dev_zram.c`](src/dev_zram.c) (`1,485` -> `1,482`): Multi-threaded QNX 8.0 Resource Manager (`/dev/zram0`, `.stats`, `.snap`), `procmgr_ability()` lockdown, `slog2`, `DCMD_CAM_DEVINFO`, static OCB/thread pool.
-  - [`src/zram_store.c`](src/zram_store.c) (`1,679` -> `1,676`): 4 KiB compressed page store, startup `mmap` 12-class zero-`malloc` slab arena, 16 `PTHREAD_PRIO_INHERIT` stripes, `< 50 us` CoW snapshots, idle Zstd compaction.
-  - [`src/zram_store.h`](src/zram_store.h) (`77` -> `77`): Internal C API for the compressed page store, snapshots, and background compaction.
-  - [`src/zram_lz4.c`](src/zram_lz4.c) (`64` -> `55`): Zero-heap stack-state wrapper (`LZ4_compress_fast_extState`) around QNX SDP 8.0 `liblz4`.
-  - [`src/zram_lz4.h`](src/zram_lz4.h) (`29` -> `27`): Internal header for stack-allocated LZ4 fast-path compression/decompression.
-  - [`include/zram_protocol.h`](include/zram_protocol.h) (`131` -> `131`): Public `<devctl.h>` command codes (`DCMD_ZRAM_*`), wire structs, and statistics schema.
+- **Core Resource Manager & Backing Store (`src/`, `include/` — `3,475` lines):**
+  - [`src/dev_zram.c`](src/dev_zram.c) (`1,509`): Multi-threaded QNX 8.0 Resource Manager (`/dev/zram0`, `.stats`, `.snap`), `procmgr_ability()` lockdown, `slog2`, `DCMD_CAM_DEVINFO`, static OCB/thread pool.
+  - [`src/zram_store.c`](src/zram_store.c) (`1,676`): 4 KiB compressed page store, startup `mmap` 12-class zero-`malloc` slab arena, 16 `PTHREAD_PRIO_INHERIT` stripes, `< 50 us` CoW snapshots, idle Zstd compaction.
+  - [`src/zram_store.h`](src/zram_store.h) (`77`): Internal C API for the compressed page store, snapshots, and background compaction.
+  - [`src/zram_lz4.c`](src/zram_lz4.c) (`55`): Zero-heap stack-state wrapper (`LZ4_compress_fast_extState`) around QNX SDP 8.0 `liblz4`.
+  - [`src/zram_lz4.h`](src/zram_lz4.h) (`27`): Internal header for stack-allocated LZ4 fast-path compression/decompression.
+  - [`include/zram_protocol.h`](include/zram_protocol.h) (`131`): Public `<devctl.h>` command codes (`DCMD_ZRAM_*`), wire structs, and statistics schema.
 - **Admin CLI, Benchmarks, Demo Controller & Tests (`src/zramctl.c`, `tools/`, `tests/`, `examples/`, `demos/`, `web/`):**
-  - [`src/zramctl.c`](src/zramctl.c) (`527` -> `521`): Companion `devctl` admin CLI (`status`, `snapshot`, `compact`, `discard`, `mem-limit`, `reset`).
-  - [`tools/zram_bench.c`](tools/zram_bench.c) (`2,282` -> `2,281`, moved from `src/`): On-target QNX benchmark tool (synthetic profiles, `--files` real-data corpus, `--raw-bench` `devb-ram` comparison).
-  - [`tools/qnx_arm_rt_ctrl.c`](tools/qnx_arm_rt_ctrl.c) (`2,314` -> `2,308`, moved from `src/`): Example 3-thread QNX 8.0 500 Hz `mlockall` RT robot controller, SPSC flight recorder, and `--isolation-bench` harness.
-  - [`tests/test_store_host.c`](tests/test_store_host.c) (`852` -> `852`): Unit, 8-thread concurrency, CoW snapshot, and 50,000-op slab churn test suite (runs on both Linux host and QNX 8.0 target).
-  - [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) (`102` -> `102`): Standalone Codelab tutorial client demonstrating `DCMD_ZRAM_SNAPSHOT` CoW immutability.
-  - [`demos/physical_ai_arm/mujoco_arm_demo.py`](demos/physical_ai_arm/mujoco_arm_demo.py) (`1,474` -> `1,454`): Host-side MuJoCo 6-DOF physics plant, 100 Hz TCP client, and off-screen HUD MP4 renderer.
-  - [`web/src/`](web/src): Single-page interactive 4 KiB slab, Copy-on-Write, and `16 MiB` RAM comparison explainer.
-- **Post-Freeze Dead-Code Trim Total:** **`16,734` -> `16,679` lines** (`-55` dead lines removed; C/Header/Python 12 files: `11,016` -> `10,966`, `-50` lines).
-
+  - [`src/zramctl.c`](src/zramctl.c) (`536`): Companion `devctl` admin CLI (`status`, `snapshot`, `compact`, `discard`, `mem-limit`, `reset`).
+  - [`tools/zram_bench.c`](tools/zram_bench.c) (`2,343`, moved from `src/`): On-target QNX benchmark tool (synthetic profiles, `--files` real-data corpus, `--raw-bench` `devb-ram` comparison).
+  - [`tools/qnx_arm_rt_ctrl.c`](tools/qnx_arm_rt_ctrl.c) (`2,312`, moved from `src/`): Example 3-thread QNX 8.0 500 Hz `mlockall` RT robot controller, SPSC flight recorder, and `--isolation-bench` harness.
+  - [`tests/test_store_host.c`](tests/test_store_host.c) (`852`): Unit, 8-thread concurrency, CoW snapshot, and 50,000-op slab churn test suite (runs on both Linux host and QNX 8.0 target).
+  - [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) (`119`): Standalone Codelab tutorial client demonstrating `DCMD_ZRAM_SNAPSHOT` CoW immutability.
+  - [`demos/physical_ai_arm/mujoco_arm_demo.py`](demos/physical_ai_arm/mujoco_arm_demo.py) (`1,664`): Host-side MuJoCo 6-DOF physics plant, 100 Hz TCP client, and off-screen HUD MP4 renderer.
+  - [`web/src/`](web/src) (`3,302` across `9` TS/TSX files): Single-page interactive 4 KiB slab, Copy-on-Write, and `16 MiB` RAM comparison explainer.
+- **Codebase Total:** **`14,603` lines** (Core driver & store: `3,475`; all 12 C/Header/Python files: `11,301`; `web/src/`: `3,302`).
 ---
 
 ## Why `dev-zram` Exists

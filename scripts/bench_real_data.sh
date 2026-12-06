@@ -64,6 +64,17 @@ elif ! ssh -n -o ConnectTimeout=2 "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST
   exit 1
 fi
 
+TMP_DECODED=""
+cleanup() {
+  local rc=$?
+  set +e
+  [ -n "${TMP_DECODED}" ] && rm -f "${TMP_DECODED}"
+  ssh -n -o ConnectTimeout=3 "${SSH_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}" \
+    "export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin:\$PATH; slay -f dumper >/dev/null 2>&1 || true; slay -f tracelogger >/dev/null 2>&1 || true; slay -f zram-bench >/dev/null 2>&1 || true; slay -f dev-zram >/dev/null 2>&1 || true; rm -rf /tmp/real_bench_data /tmp/real_data_report.json /tmp/cores_tmp /tmp/dumper.log /dev/shmem/real_qnx_sample.kev" >/dev/null 2>&1 || true
+  exit "${rc}"
+}
+trap cleanup EXIT INT TERM
+
 rm -rf "${CORPUS_DIR}"
 mkdir -p "${CORPUS_DIR}" "$(dirname "${OUT_REPORT}")"
 
@@ -109,19 +120,11 @@ export LD_LIBRARY_PATH="/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib:
 # 1. Live slog2info system log capture
 slog2info > /tmp/real_bench_data/real_qnx_slog2.txt
 
-# 2. Live QNX 8.0 kernel trace (.kev) via tracelogger (capped cleanly to 1.5 MiB slice)
+# 2. Live QNX 8.0 kernel trace (.kev) via tracelogger (24 buffers, cleanly decoded by traceprinter)
 TRACELOGGER_BIN="/system/bin/tracelogger"
 if [ ! -x "${TRACELOGGER_BIN}" ]; then
   TRACELOGGER_BIN="$(command -v tracelogger)"
 fi
-"${TRACELOGGER_BIN}" -w -n 0 -F 2 -k 16 -b 32 -s 1 -f /dev/shmem/real_qnx_sample.kev &
-TL_PID=$!
-while kill -0 "${TL_PID}" 2>/dev/null; do
-  pidin >/dev/null 2>&1 || true
-done
-wait "${TL_PID}" || true
-# Keep full valid .kev if <= 2 MiB, or capture clean 1-buffer -n 1 .kev (~1 MiB) so traceprinter decodes 100% cleanly!
-rm -f /dev/shmem/real_qnx_sample.kev
 "${TRACELOGGER_BIN}" -w -n 24 -F 2 -f /tmp/real_bench_data/real_qnx_trace.kev >/dev/null 2>&1
 
 # 3. Live QNX 8.0 /proc/boot ELF64 runtime binaries
@@ -196,6 +199,12 @@ fi
 
 # Generate or copy noisy simulated MuJoCo 6-DOF arm episode binary (simulated_episode)
 SIM_EP_SRC="${CACHE_DIR}/simulated_mujoco_6dof_episode.bin"
+if [ ! -f "${SIM_EP_SRC}" ] && [ ! -x "${REPO_ROOT}/demos/physical_ai_arm/.venv/bin/python" ]; then
+  echo "=== Bootstrapping MuJoCo venv (${REPO_ROOT}/demos/physical_ai_arm/.venv) for 13th corpus slice ==="
+  python3 -m venv "${REPO_ROOT}/demos/physical_ai_arm/.venv"
+  "${REPO_ROOT}/demos/physical_ai_arm/.venv/bin/pip" install -q --upgrade pip
+  "${REPO_ROOT}/demos/physical_ai_arm/.venv/bin/pip" install -q -r "${REPO_ROOT}/demos/physical_ai_arm/requirements.txt"
+fi
 if [ ! -f "${SIM_EP_SRC}" ] && [ -x "${REPO_ROOT}/demos/physical_ai_arm/.venv/bin/python" ]; then
   echo "=== Exporting noisy simulated MuJoCo 6-DOF trajectory sample ==="
   "${REPO_ROOT}/demos/physical_ai_arm/.venv/bin/python" - "${REPO_ROOT}/demos/physical_ai_arm/arm_6dof.xml" "${SIM_EP_SRC}" <<'PY_SIM'
@@ -321,7 +330,7 @@ done
 
 slay -f dev-zram >/dev/null 2>&1 || true
 sleep 1
-rm -rf /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/real_bench_data /tmp/real_bench_data
+rm -rf /tmp/dev-zram /tmp/zramctl /tmp/zram-bench /tmp/real_bench_data
 REMOTE_BENCH
 
 scp "${SCP_OPTS[@]}" "${TARGET_USER}@${TARGET_HOST}:/tmp/real_data_report.json" "${OUT_REPORT}"

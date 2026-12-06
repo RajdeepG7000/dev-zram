@@ -1,7 +1,7 @@
 /*
  * hello_cow_snap.c - Minimal QNX OS 8.0 Copy-on-Write Snapshot Codelab Client.
  *
- * Demonstrates atomic sub-100 us DCMD_ZRAM_SNAPSHOT telemetry and byte-exact
+ * Demonstrates atomic sub-50 us DCMD_ZRAM_SNAPSHOT telemetry and byte-exact
  * immutability of /dev/zram0.snap while foreground writes overwrite /dev/zram0.
  *
  * Compile (QNX SDP 8.0):
@@ -27,9 +27,26 @@
 #include <string.h>
 #include <unistd.h>
 
+static void print_usage(const char *prog)
+{
+    fprintf(stderr, "Usage: %s [-h|--help] [device_path]\n"
+                    "Default device: %s\n",
+            prog, ZRAM_DEFAULT_DEVICE_PATH);
+}
+
 int main(int argc, char **argv)
 {
-    const char *dev_path = (argc > 1) ? argv[1] : ZRAM_DEFAULT_DEVICE_PATH;
+    if (argc > 1 &&
+        (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
+        print_usage(argv[0]);
+        return EXIT_SUCCESS;
+    }
+    if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
+        print_usage(argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    const char *dev_path = (argc == 2) ? argv[1] : ZRAM_DEFAULT_DEVICE_PATH;
     char snap_path[280];
     (void)snprintf(snap_path, sizeof(snap_path), "%s.snap", dev_path);
 

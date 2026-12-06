@@ -38,9 +38,26 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Select headless EGL before importing mujoco when running headless verify / MP4 render
-if ("--headless-verify" in sys.argv or "--render-mp4" in sys.argv) and "MUJOCO_GL" not in os.environ:
-    os.environ["MUJOCO_GL"] = "egl"
+# Configure OpenGL backend before importing mujoco:
+# - Headless verify / MP4 render -> EGL off-screen rendering
+# - Interactive Linux/WSLg GUI -> prefer X11/XWayland over Wayland/ZINK to avoid
+#   Mesa ZINK warnings and intermittent Wayland GLFW teardown segfaults, and clear
+#   any exported headless MUJOCO_GL=egl/osmesa.
+_WANT_HEADLESS = any(
+    a in ("--headless-verify", "--render-mp4") or a.startswith("--render-mp4=")
+    for a in sys.argv[1:]
+)
+if _WANT_HEADLESS:
+    if "MUJOCO_GL" not in os.environ:
+        os.environ["MUJOCO_GL"] = "egl"
+elif sys.platform.startswith("linux"):
+    # Setting WAYLAND_DISPLAY="" (empty, not unset) prevents libwayland's
+    # wl_display_connect(NULL) fallback to $XDG_RUNTIME_DIR/wayland-0 so GLFW
+    # cleanly uses X11/XWayland with zero Mesa ZINK warnings or Wayland segfaults.
+    if os.environ.get("DISPLAY"):
+        os.environ["WAYLAND_DISPLAY"] = ""
+    if os.environ.get("MUJOCO_GL", "").lower() in ("egl", "osmesa"):
+        os.environ.pop("MUJOCO_GL", None)
 
 import mujoco
 import numpy as np
@@ -385,7 +402,7 @@ def clear_replay_trail(model: mujoco.MjModel, trail_ids: list[int]) -> None:
 
 
 def update_replay_trail(model: mujoco.MjModel, trail_ids: list[int],
-                        tcp_history: list[np.ndarray]) -> None:
+                        tcp_history: list[np.ndarray], window_len: int = 36) -> None:
     """Illuminate a glowing 3D violet comet trail behind the TCP during Act 3 Replay."""
     n_sites = len(trail_ids)
     if n_sites == 0:
@@ -394,8 +411,8 @@ def update_replay_trail(model: mujoco.MjModel, trail_ids: list[int],
     if n_hist == 0:
         clear_replay_trail(model, trail_ids)
         return
-    # Sample up to n_sites points spanning the most recent ~36 frames (~1.2 s)
-    window = tcp_history[-min(n_hist, 36):]
+    # Sample up to n_sites points spanning the most recent ~1.2 s (36 @ 30 FPS, 72 @ 60 FPS)
+    window = tcp_history[-min(n_hist, max(1, window_len)):]
     m = len(window)
     for k, sid in enumerate(trail_ids):
         if k >= m:
@@ -1186,9 +1203,73 @@ def run_headless_verify(args: argparse.Namespace, model: mujoco.MjModel, data: m
     return 0
 
 
+class _TerminalKeyReader:
+    """Non-blocking cbreak terminal reader that preserves Ctrl+C (ISIG) and
+    newline translation (OPOST), and unconditionally restores termios on exit."""
+
+    def __init__(self) -> None:
+        self._fd: int | None = None
+        self._old_attrs: Any = None
+
+    def __enter__(self) -> _TerminalKeyReader:
+        if sys.platform != "win32" and sys.stdin is not None and sys.stdin.isatty():
+            try:
+                import termios
+                import tty
+
+                fd = sys.stdin.fileno()
+                self._old_attrs = termios.tcgetattr(fd)
+                tty.setcbreak(fd)
+                self._fd = fd
+            except Exception:
+                self._fd = None
+                self._old_attrs = None
+        return self
+
+    def poll_chars(self) -> list[str]:
+        if self._fd is None:
+            return []
+        import select
+
+        chars: list[str] = []
+        try:
+            while True:
+                ready, _, _ = select.select([self._fd], [], [], 0.0)
+                if not ready:
+                    break
+                ch = os.read(self._fd, 1)
+                if not ch:
+                    break
+                chars.append(ch.decode("latin-1", errors="ignore"))
+        except OSError:
+            pass
+        return chars
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        _ = (exc_type, exc, tb)
+        if self._fd is not None and self._old_attrs is not None:
+            try:
+                import termios
+
+                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old_attrs)
+            except Exception:
+                pass
+        self._fd = None
+        self._old_attrs = None
+
+
 def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: mujoco.MjData,
                         obstacle_mocap_id: int, tcp_site_id: int,
                         ee_mat_id: int, ros2_bridge: Ros2TelemetryBridge) -> int:
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        print(
+            "ERROR: No GUI display found (DISPLAY and WAYLAND_DISPLAY are unset).\n"
+            "  On headless Linux/SSH, run with --headless-verify (and optional --render-mp4).\n"
+            "  On Windows 11 WSL2, verify WSLg is active (echo $DISPLAY -> :0).",
+            file=sys.stderr,
+        )
+        return 1
+
     import mujoco.viewer
 
     physics_dt = float(model.opt.timestep)
@@ -1197,26 +1278,29 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
     replay_stride = max(1, int(round((1.0 / 60.0) / physics_dt)))
     rng = np.random.default_rng()
     trail_ids = get_replay_trail_site_ids(model)
+    demo_cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "demo_cam")
+
+    # Collision-free GLFW keys (MuJoCo binds A-Z & 0-5; 6-9 and F6-F9 are free)
+    GLFW_KEY_F6, GLFW_KEY_F7, GLFW_KEY_F8, GLFW_KEY_F9 = 295, 296, 297, 298
 
     state_lock = threading.Lock()
     ui_state = {
         "inject_collision": False,
         "request_replay": False,
         "request_reset": False,
-        "paused": False,
+        "toggle_pause": False,
     }
 
     def key_callback(keycode: int) -> None:
-        ch = chr(keycode).upper() if 32 <= keycode < 127 else ""
         with state_lock:
-            if ch == "C":
+            if keycode in (ord("6"), GLFW_KEY_F6):
                 ui_state["inject_collision"] = True
-            elif ch == "R":
+            elif keycode in (ord("7"), GLFW_KEY_F7):
                 ui_state["request_replay"] = True
-            elif ch == "X":
+            elif keycode in (ord("8"), GLFW_KEY_F8):
                 ui_state["request_reset"] = True
-            elif keycode == 32:
-                ui_state["paused"] = not ui_state["paused"]
+            elif keycode in (ord("9"), GLFW_KEY_F9):
+                ui_state["toggle_pause"] = True
 
     reset_arm_plant(model, data, obstacle_mocap_id)
     clear_replay_trail(model, trail_ids)
@@ -1224,11 +1308,14 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
 
     client = QnxArmControllerClient(args.host, args.port)
     print("=== Interactive 3D Physical AI 6-DOF Arm Showcase (WSLg + QNX 8.0 3-Thread RT) ===")
-    print("Controls: [C] Slide Linear-Rail Hazard  [R] Replay from /dev/zram0.snap  [X] Reset  [Space] Pause")
+    print("3D Window Keys (collision-free): [6]/F6 Slide Hazard  [7]/F7 Replay .snap  [8]/F8 Reset  [9]/F9 Pause  [Tab] Panels")
+    print("Terminal Keys (also active):     [c]/[6] Slide Hazard  [r]/[7] Replay .snap  [x]/[8] Reset  [p]/[9] Pause")
 
     bridge_seq = 0
     sim_t = 0.0
     sim_wall_anchor = time.perf_counter()
+    paused = False
+    pause_started_wall: float | None = None
     manual_slide_start_t: float | None = None
     halted_at_t: float | None = None
     replay_frames: list[dict[str, Any]] = []
@@ -1236,152 +1323,275 @@ def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: m
     replay_idx = 0
     in_replay_mode = False
     last_status_print = 0.0
+    hud_frame_cnt = 0
+
+    disp_ext = 0.0
+    disp_jit = 0.0
+    disp_ratio = 1.0
+    disp_halt = 0.0
+    disp_snap = 0.0
+    disp_crc_ok = True
 
     try:
-        with mujoco.viewer.launch_passive(model, data, key_callback=key_callback) as viewer:
-            viewer.cam.azimuth = 132.5
-            viewer.cam.elevation = -21.0
-            viewer.cam.distance = 1.36
-            viewer.cam.lookat[:] = [0.28, 0.02, 0.24]
+        with _TerminalKeyReader() as term_keys:
+            with mujoco.viewer.launch_passive(
+                model,
+                data,
+                key_callback=key_callback,
+                show_left_ui=False,
+                show_right_ui=False,
+            ) as viewer:
+                if demo_cam_id >= 0:
+                    viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
+                    viewer.cam.fixedcamid = demo_cam_id
+                else:
+                    viewer.cam.azimuth = 137.54
+                    viewer.cam.elevation = -20.64
+                    viewer.cam.distance = 1.36
+                    viewer.cam.lookat[:] = [0.28, 0.02, 0.24]
 
-            while viewer.is_running():
-                frame_t0 = time.perf_counter()
+                while viewer.is_running():
+                    frame_t0 = time.perf_counter()
 
-                with state_lock:
-                    want_reset = ui_state["request_reset"]
-                    want_collision = ui_state["inject_collision"]
-                    want_replay = ui_state["request_replay"]
-                    paused = ui_state["paused"]
-                    ui_state["request_reset"] = False
-                    ui_state["inject_collision"] = False
-                    ui_state["request_replay"] = False
+                    # Merge non-blocking terminal keys with 3D viewer key_callback
+                    for ch in term_keys.poll_chars():
+                        cu = ch.upper()
+                        with state_lock:
+                            if cu in ("6", "C"):
+                                ui_state["inject_collision"] = True
+                            elif cu in ("7", "R"):
+                                ui_state["request_replay"] = True
+                            elif cu in ("8", "X"):
+                                ui_state["request_reset"] = True
+                            elif cu in ("9", "P", " "):
+                                ui_state["toggle_pause"] = True
 
-                if want_reset:
-                    reset_arm_plant(model, data, obstacle_mocap_id)
-                    clear_replay_trail(model, trail_ids)
-                    set_ee_led_color(model, ee_mat_id, (0.08, 0.92, 0.72, 1.0))
-                    bridge_seq = 0
-                    sim_t = 0.0
-                    sim_wall_anchor = time.perf_counter()
-                    manual_slide_start_t = None
-                    halted_at_t = None
-                    in_replay_mode = False
-                    replay_frames = []
-                    replay_tcp_hist = []
-                    replay_idx = 0
-                    print("[GUI] Episode reset -> resuming QNX 8.0 Priority-25 500 Hz control.")
+                    with state_lock:
+                        want_reset = ui_state["request_reset"]
+                        want_collision = ui_state["inject_collision"]
+                        want_replay = ui_state["request_replay"]
+                        want_toggle_pause = ui_state["toggle_pause"]
+                        ui_state["request_reset"] = False
+                        ui_state["inject_collision"] = False
+                        ui_state["request_replay"] = False
+                        ui_state["toggle_pause"] = False
 
-                if paused:
-                    viewer.sync()
-                    time.sleep(0.016)
-                    continue
-
-                if want_replay or (halted_at_t is not None and not in_replay_mode and (sim_t - halted_at_t) >= 1.5):
-                    qnx_summary, replay_frames = client.request_replay()
-                    if replay_frames:
-                        in_replay_mode = True
-                        replay_idx = 0
-                        replay_tcp_hist = []
+                    if want_reset:
+                        reset_arm_plant(model, data, obstacle_mocap_id)
                         clear_replay_trail(model, trail_ids)
-                        set_ee_led_color(model, ee_mat_id, (0.68, 0.32, 0.98, 1.0))
-                        print(
-                            f"[REPLAY] Streaming {len(replay_frames)} frozen pre-collision frames from "
-                            f"{qnx_summary['snapshot_device']} (CRC32 match={qnx_summary['replay_crc32_match']}, "
-                            f"snap={qnx_summary['snapshot_latency_us']:.1f} us, "
-                            f"ratio={qnx_summary['compression_ratio']:.2f}x, flash=0 B)..."
-                        )
-                    else:
+                        set_ee_led_color(model, ee_mat_id, (0.08, 0.92, 0.72, 1.0))
+                        bridge_seq = 0
+                        sim_t = 0.0
+                        sim_wall_anchor = time.perf_counter()
+                        paused = False
+                        pause_started_wall = None
+                        manual_slide_start_t = None
                         halted_at_t = None
+                        in_replay_mode = False
+                        replay_frames = []
+                        replay_tcp_hist = []
+                        replay_idx = 0
+                        disp_ext = 0.0
+                        disp_halt = 0.0
+                        disp_snap = 0.0
+                        print("[GUI] Episode reset -> resuming QNX 8.0 Priority-25 500 Hz control.")
 
-                if in_replay_mode:
-                    rf = replay_frames[replay_idx]
-                    data.qpos[:6] = np.array(rf["q"], dtype=np.float64)
-                    data.qvel[:6] = 0.0
-                    rep_col_t = halted_at_t if halted_at_t is not None else args.inject_collision_s
-                    rep_t_last = float(replay_frames[-1]["t_s"])
-                    rep_t_aligned = float(rf["t_s"]) + (rep_col_t - rep_t_last)
-                    data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_time(rep_t_aligned, rep_col_t)
-                    mujoco.mj_forward(model, data)
-                    replay_tcp_hist.append(data.site_xpos[tcp_site_id].copy())
-                    update_replay_trail(model, trail_ids, replay_tcp_hist)
-                    mujoco.mj_forward(model, data)
-                    replay_idx += replay_stride
-                    if replay_idx >= len(replay_frames):
-                        if args.no_replay_loop:
-                            print("[REPLAY] Complete. Press [X] for new episode or [R] to replay again.")
-                            in_replay_mode = False
-                            halted_at_t = None
-                            with state_lock:
-                                ui_state["paused"] = True
-                        else:
-                            print("[REPLAY] Cycle complete -> restarting frozen /dev/zram0.snap replay.")
+                    if want_replay or (
+                        not paused
+                        and halted_at_t is not None
+                        and not in_replay_mode
+                        and (sim_t - halted_at_t) >= 1.5
+                    ):
+                        qnx_summary, fetched_frames = client.request_replay()
+                        if fetched_frames:
+                            replay_frames = fetched_frames
+                            in_replay_mode = True
+                            paused = False
+                            pause_started_wall = None
                             replay_idx = 0
                             replay_tcp_hist = []
-                else:
-                    if want_collision and manual_slide_start_t is None and halted_at_t is None:
-                        manual_slide_start_t = sim_t
-                        print(f"[GUI] Sliding motorized linear-rail safety hazard into arm path at t={sim_t:.2f}s...")
+                            disp_snap = float(qnx_summary["snapshot_latency_us"])
+                            disp_ratio = float(qnx_summary["compression_ratio"])
+                            disp_halt = float(qnx_summary["collision_halt_latency_us"])
+                            disp_crc_ok = bool(qnx_summary["replay_crc32_match"])
+                            clear_replay_trail(model, trail_ids)
+                            set_ee_led_color(model, ee_mat_id, (0.68, 0.32, 0.98, 1.0))
+                            print(
+                                f"[REPLAY] Streaming {len(replay_frames)} frozen pre-collision frames from "
+                                f"{qnx_summary['snapshot_device']} (CRC32 match={disp_crc_ok}, "
+                                f"snap={disp_snap:.1f} us, ratio={disp_ratio:.2f}x, flash=0 B)..."
+                            )
+                        elif not want_replay:
+                            halted_at_t = None
 
-                    # Step 100 Hz (10 ms) torque bridge ticks to catch up to 60 FPS viewer wall time
-                    target_sim_t = min(sim_t + 0.030, max(sim_t + bridge_dt, time.perf_counter() - sim_wall_anchor))
-                    last_cmd: dict[str, Any] | None = None
-                    last_q = data.qpos[:6].copy()
-                    last_dq = data.qvel[:6].copy()
-                    last_ext = 0.0
-                    while sim_t < target_sim_t:
-                        flags = ARM_FLAG_RESET_EPISODE if bridge_seq == 0 else ARM_FLAG_STEP
-                        if halted_at_t is None:
-                            if manual_slide_start_t is not None:
-                                data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_manual_slide(sim_t, manual_slide_start_t)
-                            else:
-                                data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_time(sim_t, args.inject_collision_s)
+                    if want_toggle_pause:
+                        if not paused:
+                            paused = True
+                            pause_started_wall = time.perf_counter()
+                        else:
+                            paused = False
+                            if pause_started_wall is not None:
+                                sim_wall_anchor += time.perf_counter() - pause_started_wall
+                                pause_started_wall = None
+
+                    if not paused:
+                        if in_replay_mode:
+                            rf = replay_frames[replay_idx]
+                            data.qpos[:6] = np.array(rf["q"], dtype=np.float64)
+                            data.qvel[:6] = 0.0
+                            rep_col_t = halted_at_t if halted_at_t is not None else args.inject_collision_s
+                            rep_t_last = float(replay_frames[-1]["t_s"])
+                            rep_t_aligned = float(rf["t_s"]) + (rep_col_t - rep_t_last)
+                            data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_time(rep_t_aligned, rep_col_t)
                             mujoco.mj_forward(model, data)
-
-                        q_meas, dq_meas, ext_meas = read_noisy_sensors(model, data, rng)
-                        cmd = client.step(bridge_seq, flags, sim_t, q_meas, dq_meas, ext_meas)
-                        bridge_seq += 1
-                        last_cmd = cmd
-                        last_q, last_dq, last_ext = q_meas, dq_meas, ext_meas
-
-                        for _ in range(substeps_per_bridge):
-                            if halted_at_t is None:
-                                if manual_slide_start_t is not None:
-                                    data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_manual_slide(sim_t, manual_slide_start_t)
+                            replay_tcp_hist.append(data.site_xpos[tcp_site_id].copy())
+                            update_replay_trail(model, trail_ids, replay_tcp_hist, window_len=72)
+                            mujoco.mj_forward(model, data)
+                            replay_idx += replay_stride
+                            if replay_idx >= len(replay_frames):
+                                if args.no_replay_loop:
+                                    print("[REPLAY] Complete. Press [8]/x for new episode or [7]/r to replay again.")
+                                    in_replay_mode = False
+                                    paused = True
+                                    pause_started_wall = time.perf_counter()
                                 else:
-                                    data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_time(sim_t, args.inject_collision_s)
-                            data.ctrl[:6] = cmd["tau"]
-                            mujoco.mj_step(model, data)
-                            sim_t += physics_dt
+                                    print("[REPLAY] Cycle complete -> restarting frozen /dev/zram0.snap replay.")
+                                    replay_idx = 0
+                                    replay_tcp_hist = []
+                        else:
+                            if want_collision and manual_slide_start_t is None and halted_at_t is None:
+                                manual_slide_start_t = sim_t
+                                print(f"[GUI] Sliding motorized linear-rail safety hazard into arm path at t={sim_t:.2f}s...")
 
-                        halted = bool(cmd["status_flags"] & ARM_STATUS_HALTED)
-                        if halted and halted_at_t is None:
-                            halted_at_t = sim_t
-                            set_ee_led_color(model, ee_mat_id, (0.98, 0.14, 0.14, 1.0))
-                            print(
-                                f"[COLLISION] QNX-side RT HALT in {cmd['collision_halt_latency_us']:.2f} us | "
-                                f"DCMD_ZRAM_SNAPSHOT in {cmd['snapshot_latency_us']:.1f} us | "
-                                f"ext={ext_meas:.1f} N*m | zram={cmd['compression_ratio']:.2f}x"
+                            # Step 100 Hz (10 ms) torque bridge ticks to match 60 FPS viewer wall clock
+                            target_sim_t = min(
+                                sim_t + 0.030,
+                                max(sim_t + bridge_dt, time.perf_counter() - sim_wall_anchor),
                             )
+                            last_cmd: dict[str, Any] | None = None
+                            last_q = data.qpos[:6].copy()
+                            last_dq = data.qvel[:6].copy()
+                            last_ext = 0.0
+                            while sim_t < target_sim_t:
+                                flags = ARM_FLAG_RESET_EPISODE if bridge_seq == 0 else ARM_FLAG_STEP
+                                if halted_at_t is None:
+                                    if manual_slide_start_t is not None:
+                                        data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_manual_slide(
+                                            sim_t, manual_slide_start_t
+                                        )
+                                    else:
+                                        data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_time(
+                                            sim_t, args.inject_collision_s
+                                        )
+                                    mujoco.mj_forward(model, data)
 
-                    if last_cmd is not None:
-                        halted = bool(last_cmd["status_flags"] & ARM_STATUS_HALTED)
-                        snap_trig = bool(last_cmd["status_flags"] & ARM_STATUS_SNAPSHOT_TRIG)
-                        ros2_bridge.publish(sim_t, last_q, last_dq, last_cmd["tau"], last_ext, halted, snap_trig)
-                        now = time.perf_counter()
-                        if now - last_status_print >= 1.0:
-                            mode_lbl = "HALTED+SNAP" if halted else "LIVE-500Hz-RT"
-                            print(
-                                f"[{mode_lbl}] t={sim_t:5.2f}s | rt_tick={last_cmd['rt_seq']:5d} | "
-                                f"qnx_jit={last_cmd['jitter_us']:5.1f} us | ext={last_ext:5.2f} N*m | "
-                                f"zram={last_cmd['compression_ratio']:.2f}x | flash=0 B"
+                                q_meas, dq_meas, ext_meas = read_noisy_sensors(model, data, rng)
+                                cmd = client.step(bridge_seq, flags, sim_t, q_meas, dq_meas, ext_meas)
+                                bridge_seq += 1
+                                last_cmd = cmd
+                                last_q, last_dq, last_ext = q_meas, dq_meas, ext_meas
+
+                                for _ in range(substeps_per_bridge):
+                                    if halted_at_t is None:
+                                        if manual_slide_start_t is not None:
+                                            data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_manual_slide(
+                                                sim_t, manual_slide_start_t
+                                            )
+                                        else:
+                                            data.mocap_pos[obstacle_mocap_id] = pylon_pos_for_time(
+                                                sim_t, args.inject_collision_s
+                                            )
+                                    data.ctrl[:6] = cmd["tau"]
+                                    mujoco.mj_step(model, data)
+                                    sim_t += physics_dt
+
+                                halted = bool(cmd["status_flags"] & ARM_STATUS_HALTED)
+                                if halted and halted_at_t is None:
+                                    halted_at_t = sim_t
+                                    disp_halt = float(cmd["collision_halt_latency_us"])
+                                    disp_snap = float(cmd["snapshot_latency_us"])
+                                    set_ee_led_color(model, ee_mat_id, (0.98, 0.14, 0.14, 1.0))
+                                    print(
+                                        f"[COLLISION] QNX-side RT HALT in {disp_halt:.2f} us | "
+                                        f"DCMD_ZRAM_SNAPSHOT in {disp_snap:.1f} us | "
+                                        f"ext={ext_meas:.1f} N*m | zram={cmd['compression_ratio']:.2f}x"
+                                    )
+
+                            if last_cmd is not None:
+                                disp_ext = float(last_ext)
+                                disp_jit = float(last_cmd["jitter_us"])
+                                if float(last_cmd["compression_ratio"]) > 1.0:
+                                    disp_ratio = float(last_cmd["compression_ratio"])
+                                if float(last_cmd["snapshot_latency_us"]) > 0.0:
+                                    disp_snap = float(last_cmd["snapshot_latency_us"])
+                                if float(last_cmd["collision_halt_latency_us"]) > 0.0:
+                                    disp_halt = float(last_cmd["collision_halt_latency_us"])
+                                halted = bool(last_cmd["status_flags"] & ARM_STATUS_HALTED)
+                                snap_trig = bool(last_cmd["status_flags"] & ARM_STATUS_SNAPSHOT_TRIG)
+                                ros2_bridge.publish(
+                                    sim_t, last_q, last_dq, last_cmd["tau"], last_ext, halted, snap_trig
+                                )
+                                now = time.perf_counter()
+                                if now - last_status_print >= 1.0:
+                                    mode_lbl = "HALTED+SNAP" if halted else "LIVE-500Hz-RT"
+                                    print(
+                                        f"[{mode_lbl}] t={sim_t:5.2f}s | rt_tick={last_cmd['rt_seq']:5d} | "
+                                        f"qnx_jit={disp_jit:5.1f} us | ext={disp_ext:5.2f} N*m | "
+                                        f"zram={disp_ratio:.2f}x | flash=0 B"
+                                    )
+                                    last_status_print = now
+
+                    # Keep studio textures intact and contact-point debug cylinders off even on stray keys
+                    viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_TEXTURE] = 1
+                    viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = 0
+
+                    # Live on-screen telemetry HUD + hotkey legend (20 Hz refresh)
+                    if (hud_frame_cnt % 3) == 0 or want_reset or want_replay or want_toggle_pause:
+                        p_tag = " [PAUSED]" if paused else ""
+                        if in_replay_mode and replay_frames:
+                            cur_idx = min(replay_idx + 1, len(replay_frames))
+                            crc_lbl = "OK" if disp_crc_ok else "ERR"
+                            hdr_l = f"REPLAY FROM /dev/zram0.snap{p_tag}\nCRC32 {crc_lbl} | 0 B Flash Writes"
+                            hdr_r = (
+                                f"FRAME {cur_idx:04d} / {len(replay_frames):04d}\n"
+                                f"Snap: {disp_snap:.1f} us | {disp_ratio:.2f}x"
                             )
-                            last_status_print = now
+                        elif halted_at_t is not None:
+                            hdr_l = f"COLLISION HALT + CoW SNAPSHOT{p_tag}\n/dev/zram0.snap Frozen | 0 B Flash"
+                            hdr_r = (
+                                f"HALTED @ {halted_at_t:05.2f} s\n"
+                                f"Halt: {disp_halt:.2f} us | Snap: {disp_snap:.1f} us | {disp_ratio:.2f}x"
+                            )
+                        else:
+                            hdr_l = f"LIVE | QNX 8.0 P25 500 Hz RT (Core 1){p_tag}\ndev-zram0 (Core 0) | 0 B Flash"
+                            hdr_r = (
+                                f"T = {sim_t:05.2f} s | Ext: {disp_ext:4.1f} N*m\n"
+                                f"Jit: {disp_jit:5.1f} us | {disp_ratio:.2f}x"
+                            )
+                        viewer.set_texts([
+                            (
+                                mujoco.mjtFontScale.mjFONTSCALE_150,
+                                mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                                hdr_l,
+                                hdr_r,
+                            ),
+                            (
+                                mujoco.mjtFontScale.mjFONTSCALE_100,
+                                mujoco.mjtGridPos.mjGRID_BOTTOMLEFT,
+                                "Controls",
+                                "[6] Collision  [7] Replay .snap  [8] Reset  [9] Pause  [Tab] Panels",
+                            ),
+                        ])
+                    hud_frame_cnt += 1
 
-                viewer.sync()
-                elapsed = time.perf_counter() - frame_t0
-                sleep_s = (1.0 / 60.0) - elapsed
-                if sleep_s > 0.0:
-                    time.sleep(sleep_s)
+                    viewer.sync()
+                    elapsed = time.perf_counter() - frame_t0
+                    sleep_s = (1.0 / 60.0) - elapsed
+                    if sleep_s > 0.0:
+                        time.sleep(sleep_s)
+
+            # Allow GLFW/C++ render thread to settle before atexit(glfw.terminate) on WSLg
+            time.sleep(0.15)
     finally:
         clear_replay_trail(model, trail_ids)
         client.close()

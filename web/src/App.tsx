@@ -10,8 +10,9 @@ import {
 
 const PAGE_BYTES = 4096;
 const GRID_PAGES = 48;
-const SLAB_CLASSES = [128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 2560, 3072, 4096] as const;
-const MEASURED_PIDS = [1228822, 1658904, 2121752, 2580491];
+/** Exact 12 slab size classes matching src/zram_store.c:k_size_classes */
+const SLAB_CLASSES = [128, 256, 384, 512, 768, 1024, 1536, 2048, 2560, 3072, 3584, 4096] as const;
+const FALLBACK_MEASURED_PIDS = [1228822, 1658904, 2121752] as const;
 
 type PayloadKind = 'empty' | 'zero' | 'slog2' | 'trace' | 'elf' | 'jpeg';
 
@@ -59,6 +60,23 @@ function kindLabel(kind: PayloadKind): string {
     case 'jpeg':
       return 'Camera JPEG media (raw 1:1 bypass)';
   }
+}
+
+function PlayIcon() {
+  return (
+    <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0 fill-current" aria-hidden="true">
+      <path d="M2.5 1.75v8.5L10 6 2.5 1.75z" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0 fill-current" aria-hidden="true">
+      <rect x="2.2" y="1.8" width="2.7" height="8.4" rx="0.6" />
+      <rect x="7.1" y="1.8" width="2.7" height="8.4" rx="0.6" />
+    </svg>
+  );
 }
 
 function buildInitialPages(): SimPage[] {
@@ -118,28 +136,57 @@ function buildBlankPages(): SimPage[] {
 
 type WorkloadKey = 'slog2' | 'mixed' | 'corpus_lz4' | 'corpus_zstd' | 'camera_ctrl';
 
+const WORKLOAD_KEYS: readonly WorkloadKey[] = [
+  'slog2',
+  'mixed',
+  'corpus_lz4',
+  'corpus_zstd',
+  'camera_ctrl',
+] as const;
+
+const DEMO_PHASE_DELAYS_MS = [300, 1900, 4300, 6300, 6400, 2100] as const;
+
 export function App() {
   const baseline = useMemo(() => parseBaselineVsDevbRamReport(baselineRaw).report, []);
   const crash = useMemo(() => parseCrashIsolationReport(crashRaw).report, []);
   const corpus = useMemo(() => parseRealDataReport(realCorpusRaw).report, []);
 
+  const measuredPids = useMemo(
+    () =>
+      crash.fault_injection.daemon_pids.length > 0
+        ? crash.fault_injection.daemon_pids
+        : [...FALLBACK_MEASURED_PIDS],
+    [crash]
+  );
+
   const [pages, setPages] = useState<SimPage[]>(() => buildInitialPages());
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [pidIndex, setPidIndex] = useState<number>(0);
   const [driverRestarting, setDriverRestarting] = useState<boolean>(false);
-  const [killedPid, setKilledPid] = useState<number>(MEASURED_PIDS[0]);
+  const [killedPid, setKilledPid] = useState<number>(() => measuredPids[0]);
   const [statusLine, setStatusLine] = useState<string>(
     'Ready — click any 4 KiB page below to inspect its slab slot, or press Play Guided Demo to step through collision & SIGKILL recovery.'
   );
   const [isAutoPlaying, setIsAutoPlaying] = useState<boolean>(false);
+  const [isDemoPaused, setIsDemoPaused] = useState<boolean>(false);
   const [activeDemoStep, setActiveDemoStep] = useState<number>(0);
   const [workloadKey, setWorkloadKey] = useState<WorkloadKey>('slog2');
 
+  const pagesRef = useRef<SimPage[]>(pages);
   const writeCursorRef = useRef<number>(24);
   const snapGenRef = useRef<number>(1);
   const pidIndexRef = useRef<number>(0);
   const restartingRef = useRef<boolean>(false);
   const timersRef = useRef<number[]>([]);
+  const demoPhaseIdxRef = useRef<number>(0);
+  const phaseDeadlineRef = useRef<number>(0);
+  const phaseRemainingMsRef = useRef<number>(0);
+  const statusBeforePauseRef = useRef<string>('');
+
+  const commitPages = (next: SimPage[]) => {
+    pagesRef.current = next;
+    setPages(next);
+  };
 
   const clearTimers = () => {
     for (const id of timersRef.current) {
@@ -155,223 +202,282 @@ export function App() {
     return /\/studio(\/|$)/.test(window.location.pathname) ? '../codelab/' : './codelab/';
   }, []);
 
-  // Write pages at the rolling cursor
+  // Write pages at the rolling cursor with stride 1 across all 8 profiles (all 5 active payload kinds)
   const writeBurst = (count = 8, customNote?: string) => {
     const start = writeCursorRef.current % GRID_PAGES;
     const genSeed = snapGenRef.current;
     writeCursorRef.current = (start + count) % GRID_PAGES;
 
-    setPages((prev) => {
-      const next = [...prev];
-      for (let k = 0; k < count; k++) {
-        const idx = (start + k) % GRID_PAGES;
-        const prof = PAYLOAD_PROFILES[(idx + k + genSeed) % PAYLOAD_PROFILES.length];
-        const newSlab = prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes);
-        const cur = next[idx];
-        next[idx] = {
-          index: idx,
-          kind: prof.kind,
-          liveSlabBytes: newSlab,
-          // If this page was in `/dev/zram0.snap`, Copy-on-Write keeps snapSlabBytes intact & unshares it!
-          snapSlabBytes: cur.snapSlabBytes,
-          snapShared: false,
-        };
-      }
-      return next;
-    });
-
-    if (customNote) {
-      setStatusLine(customNote);
-    } else {
-      setStatusLine(
-        `Wrote ${count} × 4 KiB pages into /dev/zram0 via stack LZ4 — 0 runtime malloc() calls.`
-      );
+    const next = [...pagesRef.current];
+    for (let k = 0; k < count; k++) {
+      const idx = (start + k) % GRID_PAGES;
+      const prof = PAYLOAD_PROFILES[(idx + genSeed) % PAYLOAD_PROFILES.length];
+      const newSlab = prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes);
+      const cur = next[idx];
+      next[idx] = {
+        index: idx,
+        kind: prof.kind,
+        liveSlabBytes: newSlab,
+        // If this page was in `/dev/zram0.snap`, Copy-on-Write keeps snapSlabBytes intact & unshares it!
+        snapSlabBytes: cur.snapSlabBytes,
+        snapShared: false,
+      };
     }
+    commitPages(next);
+
+    setStatusLine(
+      customNote ??
+        `Wrote ${count} × 4 KiB pages into /dev/zram0 via stack LZ4 — 0 runtime malloc() calls.`
+    );
   };
 
   // O(N) refcount bump: freeze all live pages into /dev/zram0.snap (0 bytes copied!)
   const freezeSnapshot = (customNote?: string) => {
     snapGenRef.current += 1;
     const nextGen = snapGenRef.current;
-    setPages((prev) =>
-      prev.map((p) =>
-        p.kind === 'empty'
-          ? { ...p, snapSlabBytes: null, snapShared: false }
-          : {
-              ...p,
-              snapSlabBytes: p.liveSlabBytes,
-              snapShared: true,
-            }
-      )
+    const next = pagesRef.current.map((p) =>
+      p.kind === 'empty'
+        ? { ...p, snapSlabBytes: null, snapShared: false }
+        : {
+            ...p,
+            snapSlabBytes: p.liveSlabBytes,
+            snapShared: true,
+          }
     );
+    commitPages(next);
     setStatusLine(
       customNote ??
         `DCMD_ZRAM_SNAPSHOT Gen #${nextGen} frozen in 15 µs — O(N) refcount bump, 0 bytes copied.`
     );
   };
 
-  // Overwrite 6 currently-shared snapshot pages to trigger visible Copy-on-Write forks
+  // Overwrite up to 6 currently-shared snapshot pages to trigger visible Copy-on-Write forks
   const triggerCowOverwrite = (customNote?: string) => {
-    setPages((prev) => {
-      const next = [...prev];
-      let forked = 0;
+    const next = [...pagesRef.current];
+    let forked = 0;
+    let firstForked = -1;
+
+    const forkSharedSlot = (i: number) => {
+      const p = next[i];
+      const altProf = PAYLOAD_PROFILES[(i + 2) % (PAYLOAD_PROFILES.length - 1)];
+      const altKind = altProf.kind === 'zero' ? 'slog2' : altProf.kind;
+      const altSlab = altProf.kind === 'zero' ? 768 : snapToSlabClass(altProf.rawBytes);
+      next[i] = {
+        ...p,
+        kind: altKind,
+        liveSlabBytes: altSlab,
+        snapShared: false,
+      };
+      if (firstForked === -1) firstForked = i;
+      forked++;
+    };
+
+    // Prefer non-zero shared compressed slots first so split amber+emerald bars are bold & immediate
+    for (let i = 0; i < next.length && forked < 6; i++) {
+      const p = next[i];
+      if (p.snapSlabBytes !== null && p.snapSlabBytes > 0 && p.snapShared) {
+        forkSharedSlot(i);
+      }
+    }
+    // If fewer than 6 non-zero shared slots exist, fork remaining zero-page shared slots too
+    for (let i = 0; i < next.length && forked < 6; i++) {
+      const p = next[i];
+      if (p.snapSlabBytes !== null && p.snapShared) {
+        forkSharedSlot(i);
+      }
+    }
+
+    // If the user clicked Overwrite (CoW) before taking a snapshot, freeze & fork up to 6 active pages
+    if (forked === 0) {
       for (let i = 0; i < next.length && forked < 6; i++) {
-        const p = next[i];
-        if (p.snapSlabBytes !== null && p.snapShared) {
-          const altProf = PAYLOAD_PROFILES[(i + 1) % (PAYLOAD_PROFILES.length - 1)];
-          const altKind = altProf.kind === 'zero' ? 'slog2' : altProf.kind;
-          const altSlab = altProf.kind === 'zero' ? 768 : snapToSlabClass(altProf.rawBytes);
+        if (next[i].kind !== 'empty') {
+          const origSlab = next[i].liveSlabBytes === 0 ? 512 : next[i].liveSlabBytes;
           next[i] = {
-            ...p,
-            kind: altKind,
-            liveSlabBytes: altSlab,
+            ...next[i],
+            kind: 'trace',
+            liveSlabBytes: 1536,
+            snapSlabBytes: origSlab,
             snapShared: false,
           };
+          if (firstForked === -1) firstForked = i;
           forked++;
         }
       }
-      // If the user clicked Overwrite (CoW) before taking a snapshot, freeze & fork up to 6 active pages
-      if (forked === 0) {
-        for (let i = 0; i < next.length && forked < 6; i++) {
-          if (next[i].kind !== 'empty') {
-            const origSlab = next[i].liveSlabBytes === 0 ? 512 : next[i].liveSlabBytes;
-            next[i] = {
-              ...next[i],
-              kind: 'trace',
-              liveSlabBytes: 1536,
-              snapSlabBytes: origSlab,
-              snapShared: false,
-            };
-            forked++;
-          }
-        }
-      }
-      return next;
-    });
-    setSelectedIdx(0);
+    }
+
+    commitPages(next);
+    if (firstForked >= 0) {
+      setSelectedIdx(firstForked);
+    }
     setStatusLine(
       customNote ??
         'Copy-on-Write fault: /dev/zram0 allocated fresh slab slots (green) while /dev/zram0.snap kept pre-collision bytes (amber).'
     );
   };
 
-  // Simulate `kill -9 <dev-zram>` user-space driver termination & clean respawn while Core-1 500 Hz stays green
-  const injectSigkill = (customNote?: string, flashDurationMs = 1700) => {
-    if (restartingRef.current) return;
+  // Phase 1 of SIGKILL: tear down user-space process arena while Core-1 500 Hz stays green
+  const startSigkillTeardown = (isGuidedStep: boolean) => {
     restartingRef.current = true;
-    const oldPid = MEASURED_PIDS[pidIndexRef.current % MEASURED_PIDS.length];
+    const oldPid = measuredPids[pidIndexRef.current % measuredPids.length];
     setKilledPid(oldPid);
     setDriverRestarting(true);
-    // Immediately tear down the killed user-space process's in-RAM arena
-    setPages(buildBlankPages());
+    commitPages(buildBlankPages());
     setSelectedIdx(0);
     setStatusLine(
-      customNote
+      isGuidedStep
         ? `Step 4/4 · SIGKILL terminated dev-zram (PID ${oldPid}) — Core-1 500 Hz RT loop keeps running with 0 missed deadlines…`
         : `SIGKILL terminated dev-zram (PID ${oldPid}) — procnto respawning driver while Core-1 500 Hz loop runs uninterrupted…`
     );
+  };
 
+  // Phase 2 of SIGKILL: respawn fresh dev-zram PID with 12 newly compressed pages
+  const completeSigkillRespawn = (isGuidedStep: boolean) => {
+    restartingRef.current = false;
+    setDriverRestarting(false);
+    pidIndexRef.current += 1;
+    setPidIndex(pidIndexRef.current);
+    const newPid = measuredPids[pidIndexRef.current % measuredPids.length];
+
+    writeCursorRef.current = 12;
+    const fresh = buildBlankPages();
+    for (let i = 0; i < 12; i++) {
+      const prof = PAYLOAD_PROFILES[i % PAYLOAD_PROFILES.length];
+      fresh[i] = {
+        index: i,
+        kind: prof.kind,
+        liveSlabBytes: prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes),
+        snapSlabBytes: null,
+        snapShared: false,
+      };
+    }
+    commitPages(fresh);
+    setSelectedIdx(0);
+    setStatusLine(
+      isGuidedStep
+        ? `Step 4/4 · Survived SIGKILL: new PID ${newPid} respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms and resumed fresh writes — Core-1 500 Hz missed 0 deadlines.`
+        : `Survived SIGKILL: new dev-zram PID ${newPid} respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms (measured on QNX 8.0) and resumed writes — Core-1 missed 0 deadlines.`
+    );
+  };
+
+  // Manual `kill -9 <dev-zram>` injection with strict in-flight restart guard
+  const injectSigkill = (flashDurationMs = 1700) => {
+    if (restartingRef.current) return;
+    startSigkillTeardown(false);
     const t = window.setTimeout(() => {
-      restartingRef.current = false;
-      setDriverRestarting(false);
-      pidIndexRef.current += 1;
-      setPidIndex(pidIndexRef.current);
-      const newPid = MEASURED_PIDS[pidIndexRef.current % MEASURED_PIDS.length];
-
-      writeCursorRef.current = 12;
-      const fresh = buildBlankPages();
-      for (let i = 0; i < 12; i++) {
-        const prof = PAYLOAD_PROFILES[i % PAYLOAD_PROFILES.length];
-        fresh[i] = {
-          index: i,
-          kind: prof.kind,
-          liveSlabBytes: prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes),
-          snapSlabBytes: null,
-          snapShared: false,
-        };
-      }
-      setPages(fresh);
-      setSelectedIdx(0);
-      setStatusLine(
-        customNote ??
-          `Survived SIGKILL: new dev-zram PID ${newPid} respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms (measured on QNX 8.0) and resumed writes — Core-1 missed 0 deadlines.`
-      );
+      completeSigkillRespawn(false);
     }, flashDurationMs);
     timersRef.current.push(t);
   };
 
-  const resetSim = () => {
+  const cancelDemoAndRestartState = () => {
     clearTimers();
     setIsAutoPlaying(false);
+    setIsDemoPaused(false);
     setActiveDemoStep(0);
+    demoPhaseIdxRef.current = 0;
+    phaseRemainingMsRef.current = 0;
     restartingRef.current = false;
     setDriverRestarting(false);
+  };
+
+  const resetSim = () => {
+    cancelDemoAndRestartState();
+    pidIndexRef.current = 0;
+    setPidIndex(0);
+    setKilledPid(measuredPids[0]);
     writeCursorRef.current = 24;
     snapGenRef.current = 1;
-    setPages(buildInitialPages());
+    commitPages(buildInitialPages());
     setSelectedIdx(0);
     setStatusLine('Reset to initial 24-page mixed QNX telemetry + CoW snapshot state.');
   };
 
+  const scheduleDemoPhase = (phaseIdx: number, delayMs: number) => {
+    demoPhaseIdxRef.current = phaseIdx;
+    phaseDeadlineRef.current = Date.now() + delayMs;
+    const t = window.setTimeout(() => {
+      if (phaseIdx === 0) {
+        writeBurst(
+          12,
+          'Step 1/4 · Core-1 500 Hz loop streams 4 KiB slog2, trace, ELF & zero pages into /dev/zram0 — 12 static slab classes.'
+        );
+        scheduleDemoPhase(1, DEMO_PHASE_DELAYS_MS[1]);
+      } else if (phaseIdx === 1) {
+        writeBurst(
+          10,
+          'Step 1/4 · 22 × 4 KiB pages buffered in RAM (0 B flash wear, 0 runtime malloc() calls).'
+        );
+        scheduleDemoPhase(2, DEMO_PHASE_DELAYS_MS[2]);
+      } else if (phaseIdx === 2) {
+        setActiveDemoStep(2);
+        freezeSnapshot(
+          'Step 2/4 · Collision at t=3.99s! DCMD_ZRAM_SNAPSHOT freezes /dev/zram0.snap in 15 µs — O(N) refcount bump, 0 bytes copied.'
+        );
+        scheduleDemoPhase(3, DEMO_PHASE_DELAYS_MS[3]);
+      } else if (phaseIdx === 3) {
+        setActiveDemoStep(3);
+        triggerCowOverwrite(
+          'Step 3/4 · Post-collision writes fork Copy-on-Write slots (green) while /dev/zram0.snap preserves pre-collision bytes (amber).'
+        );
+        scheduleDemoPhase(4, DEMO_PHASE_DELAYS_MS[4]);
+      } else if (phaseIdx === 4) {
+        setActiveDemoStep(4);
+        startSigkillTeardown(true);
+        scheduleDemoPhase(5, DEMO_PHASE_DELAYS_MS[5]);
+      } else if (phaseIdx === 5) {
+        completeSigkillRespawn(true);
+        setIsAutoPlaying(false);
+        setIsDemoPaused(false);
+        demoPhaseIdxRef.current = 0;
+        phaseRemainingMsRef.current = 0;
+      }
+    }, delayMs);
+    timersRef.current.push(t);
+  };
+
   const runCollisionScenario = () => {
+    // 1. Pause cleanly in-place (preserving SIGKILL teardown overlay if paused mid-Step 4)
     if (isAutoPlaying) {
+      const remaining = Math.max(250, phaseDeadlineRef.current - Date.now());
       clearTimers();
+      phaseRemainingMsRef.current = remaining;
       setIsAutoPlaying(false);
-      restartingRef.current = false;
-      setDriverRestarting(false);
-      setStatusLine((prev) => `${prev} (Paused — click Play Guided Demo to restart or use manual buttons above.)`);
+      setIsDemoPaused(true);
+      setStatusLine((prev) => {
+        statusBeforePauseRef.current = prev;
+        return `${prev} (Paused — click Resume Demo to continue.)`;
+      });
       return;
     }
 
+    // 2. Resume exact pending phase from where the user paused
+    if (isDemoPaused) {
+      clearTimers();
+      setIsDemoPaused(false);
+      setIsAutoPlaying(true);
+      if (statusBeforePauseRef.current) {
+        setStatusLine(statusBeforePauseRef.current);
+      }
+      const nextPhase = demoPhaseIdxRef.current;
+      const delay = Math.max(250, phaseRemainingMsRef.current || DEMO_PHASE_DELAYS_MS[nextPhase] || 500);
+      scheduleDemoPhase(nextPhase, delay);
+      return;
+    }
+
+    // 3. Start fresh Guided Demo from Step 1
     clearTimers();
+    setIsDemoPaused(false);
     setIsAutoPlaying(true);
     setActiveDemoStep(1);
     restartingRef.current = false;
     setDriverRestarting(false);
-    setPages(buildBlankPages());
+    commitPages(buildBlankPages());
     writeCursorRef.current = 0;
     setSelectedIdx(0);
     setStatusLine(
       'Step 1/4 · Core-1 500 Hz control loop streams 4 KiB telemetry & slog2 pages into /dev/zram0 (stack LZ4, 0 malloc calls)…'
     );
-
-    timersRef.current.push(
-      window.setTimeout(() => {
-        writeBurst(
-          12,
-          'Step 1/4 · Core-1 500 Hz loop streams 4 KiB telemetry & slog2 pages into /dev/zram0 — compressed into 12 static slab classes.'
-        );
-      }, 300),
-      window.setTimeout(() => {
-        writeBurst(
-          10,
-          'Step 1/4 · 22 × 4 KiB pages buffered in RAM (0 B flash wear, 0 runtime malloc() calls).'
-        );
-      }, 2200),
-      window.setTimeout(() => {
-        setActiveDemoStep(2);
-        freezeSnapshot(
-          'Step 2/4 · Collision at t=3.99s! DCMD_ZRAM_SNAPSHOT freezes /dev/zram0.snap in 15 µs — O(N) refcount bump, 0 bytes copied.'
-        );
-      }, 6500),
-      window.setTimeout(() => {
-        setActiveDemoStep(3);
-        triggerCowOverwrite(
-          'Step 3/4 · Post-collision writes fork Copy-on-Write slots (green) while /dev/zram0.snap preserves pre-collision bytes (amber).'
-        );
-      }, 12800),
-      window.setTimeout(() => {
-        setActiveDemoStep(4);
-        const nextPid = MEASURED_PIDS[(pidIndexRef.current + 1) % MEASURED_PIDS.length];
-        injectSigkill(
-          `Step 4/4 · Survived SIGKILL: new PID ${nextPid} respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms and resumed fresh writes — Core-1 500 Hz missed 0 deadlines.`,
-          2100
-        );
-      }, 19200),
-      window.setTimeout(() => {
-        setIsAutoPlaying(false);
-      }, 21500)
-    );
+    scheduleDemoPhase(0, DEMO_PHASE_DELAYS_MS[0]);
   };
 
   // Aggregate live + CoW slab accounting across the 48-page arena
@@ -401,7 +507,6 @@ export function App() {
     }
 
     const logicalLiveBytes = activePages * PAGE_BYTES;
-    const logicalTotalProtectedBytes = (activePages + sharedSnapPages + cowForkedPages) * PAGE_BYTES;
     const liveRatio =
       physicalSlabBytes > 0 && logicalLiveBytes > 0 ? logicalLiveBytes / physicalSlabBytes : 0;
 
@@ -410,17 +515,16 @@ export function App() {
       sharedSnapPages,
       cowForkedPages,
       logicalLiveBytes,
-      logicalTotalProtectedBytes,
       physicalSlabBytes,
       liveRatio,
     };
   }, [pages]);
 
   const selectedPage = pages[selectedIdx] ?? pages[0];
-  const currentPid = MEASURED_PIDS[pidIndex % MEASURED_PIDS.length];
+  const currentPid = measuredPids[pidIndex % measuredPids.length];
 
-  // Real QNX 8.0 QEMU 16 MiB comparison presets
-  const benchmarkComparison = useMemo(() => {
+  // Real QNX 8.0 QEMU 16 MiB comparison presets (single source of truth for pills + bars)
+  const comparisonPresets = useMemo(() => {
     const slog = baseline.workloads.qnx_slog2;
     const mixed = baseline.workloads.qnx_mixed_telemetry_elf;
     const lz4Ratio = corpus.overall.lz4_ratio_with_zeros;
@@ -431,6 +535,8 @@ export function App() {
       {
         title: string;
         pill: string;
+        basisBadge: string;
+        unitLabel: string;
         devbMib: number;
         zramMib: number;
         multiplier: number;
@@ -440,43 +546,53 @@ export function App() {
     > = {
       slog2: {
         title: 'Live QNX 8.0 slog2info structured system logs',
-        pill: `Live slog2 (${slog.capacity_in_16mib_ram.capacity_multiplier.toFixed(2)}×)`,
+        pill: `Live QNX slog2 · ${slog.capacity_in_16mib_ram.capacity_multiplier.toFixed(2)}×`,
+        basisBadge: 'ENOSPC-measured in 16.0 MiB RAM',
+        unitLabel: 'stored',
         devbMib: slog.capacity_in_16mib_ram.devb_ram_logical_mib,
         zramMib: slog.capacity_in_16mib_ram.dev_zram_logical_mib,
         multiplier: slog.capacity_in_16mib_ram.capacity_multiplier,
-        detail: `Write throughput: ${slog.throughput_8mib.dev_zram.write_mb_s} MB/s vs ${slog.throughput_8mib.devb_ram.write_mb_s} MB/s (+${slog.throughput_8mib.write_throughput_delta_pct}%) · Read: ${slog.throughput_8mib.dev_zram.read_mb_s} MB/s (${slog.throughput_8mib.read_throughput_delta_pct}%) · CRC32 verified`,
+        detail: `ENOSPC-measured · Write: ${slog.throughput_8mib.dev_zram.write_mb_s} vs ${slog.throughput_8mib.devb_ram.write_mb_s} MB/s (+${slog.throughput_8mib.write_throughput_delta_pct}%) · Read: ${slog.throughput_8mib.dev_zram.read_mb_s} MB/s (${slog.throughput_8mib.read_throughput_delta_pct}%) · CRC32 verified`,
         sourceFile: 'baseline_vs_devbram_report.json',
       },
       mixed: {
         title: 'Mixed live QNX slog2 + decoded kernel trace + procnto-smp-instr ELF',
-        pill: `Mixed Logs + ELF (${mixed.capacity_in_16mib_ram.capacity_multiplier.toFixed(2)}×)`,
+        pill: `Mixed Logs + ELF · ${mixed.capacity_in_16mib_ram.capacity_multiplier.toFixed(2)}×`,
+        basisBadge: 'ENOSPC-measured in 16.0 MiB RAM',
+        unitLabel: 'stored',
         devbMib: mixed.capacity_in_16mib_ram.devb_ram_logical_mib,
         zramMib: mixed.capacity_in_16mib_ram.dev_zram_logical_mib,
         multiplier: mixed.capacity_in_16mib_ram.capacity_multiplier,
-        detail: `Write throughput: ${mixed.throughput_8mib.dev_zram.write_mb_s} MB/s vs ${mixed.throughput_8mib.devb_ram.write_mb_s} MB/s (${mixed.throughput_8mib.write_throughput_delta_pct}%) · Read: ${mixed.throughput_8mib.dev_zram.read_mb_s} MB/s (${mixed.throughput_8mib.read_throughput_delta_pct}%) · CRC32 verified`,
+        detail: `ENOSPC-measured · Write: ${mixed.throughput_8mib.dev_zram.write_mb_s} vs ${mixed.throughput_8mib.devb_ram.write_mb_s} MB/s (${mixed.throughput_8mib.write_throughput_delta_pct}%) · Read: ${mixed.throughput_8mib.dev_zram.read_mb_s} MB/s (${mixed.throughput_8mib.read_throughput_delta_pct}%) · CRC32 verified`,
         sourceFile: 'baseline_vs_devbram_report.json',
       },
       corpus_lz4: {
         title: '13-file real-data corpus (QNX logs, .kev traces, dumper core, CAN, LeRobot)',
-        pill: `13-File Corpus · LZ4 (${lz4Ratio.toFixed(2)}×)`,
+        pill: `13-File Corpus (LZ4) · ${lz4Ratio.toFixed(2)}×`,
+        basisBadge: 'Projected from 13-file corpus ratio',
+        unitLabel: 'projected',
         devbMib: 16.0,
         zramMib: Number((16.0 * lz4Ratio).toFixed(2)),
         multiplier: lz4Ratio,
-        detail: `11.32 MB real corpus across 13 files (${corpus.overall.lz4_ratio_without_zeros}× excluding zero pages; matches 1.80× 4 KB lz4 CLI) · 13/13 CRC32 PASS`,
+        detail: `Projected from 11.32 MB 13-file corpus (${corpus.overall.lz4_ratio_without_zeros}× excl. zero pages; matches 1.80× 4 KB lz4 CLI) · 13/13 CRC32 PASS`,
         sourceFile: 'real_data_report.json',
       },
       corpus_zstd: {
-        title: '13-file real-data corpus with idle background Zstd-L3 compaction (--bg-zstd)',
-        pill: `13-File Corpus · Zstd (${zstdRatio.toFixed(2)}×)`,
+        title: '13-file real-data corpus with idle background Zstd compaction (--bg-zstd)',
+        pill: `13-File Corpus (Zstd) · ${zstdRatio.toFixed(2)}×`,
+        basisBadge: 'Projected from 13-file corpus ratio',
+        unitLabel: 'projected',
         devbMib: 16.0,
         zramMib: Number((16.0 * zstdRatio).toFixed(2)),
         multiplier: zstdRatio,
-        detail: `Idle worker recompresses cold LZ4 slots via pre-warmed ZSTD_CCtx (${corpus.overall.zstd_ratio_without_zeros}× excluding zero pages) while skipping CoW-shared slots`,
+        detail: `Projected from 13-file corpus · Idle Prio-8 worker recompresses cold LZ4 slots via pre-warmed ZSTD_CCtx (${corpus.overall.zstd_ratio_without_zeros}× excl. zero pages), skipping CoW-shared slots`,
         sourceFile: 'real_data_report.json',
       },
       camera_ctrl: {
         title: 'Already-compressed camera PNG/JPEG control frames (incompressible media)',
-        pill: 'Camera JPEG Control (1.00×)',
+        pill: 'Camera JPEG · 1.00× Control',
+        basisBadge: 'Projected from 13-file corpus control',
+        unitLabel: 'parity',
         devbMib: 16.0,
         zramMib: 16.0,
         multiplier: 1.0,
@@ -485,9 +601,10 @@ export function App() {
       },
     };
 
-    return presets[workloadKey];
-  }, [baseline, corpus, workloadKey]);
+    return presets;
+  }, [baseline, corpus]);
 
+  const benchmarkComparison = comparisonPresets[workloadKey];
   const maxBarMib = 50;
 
   return (
@@ -553,7 +670,7 @@ export function App() {
                 compressed RAM instead of burning through soldered eMMC chips (like the Linux MCUv1
                 flash wearout in{' '}
                 <a
-                  href="https://api.nhtsa.gov/recalls/campaignNumber?campaignNumber=21V035"
+                  href="https://www.nhtsa.gov/recalls?nhtsaId=21V035"
                   target="_blank"
                   rel="noreferrer"
                   className="underline decoration-[#b8b3a6] underline-offset-2 hover:text-[#111419]"
@@ -595,80 +712,79 @@ export function App() {
           className="mb-9 overflow-hidden rounded-xl border border-[#232933] bg-[#111419] text-[#e7eaf0] shadow-[0_8px_28px_rgba(17,20,25,0.12)]"
         >
           {/* Simulator Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#222832] bg-[#161a21] px-4 py-3 sm:px-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={runCollisionScenario}
-                className={`cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-semibold transition ${
-                  isAutoPlaying
-                    ? 'border border-[#10b981] bg-[#0f2f24] text-[#6ee7b7] hover:bg-[#143d2f]'
-                    : 'bg-[#10b981] text-[#06281b] hover:bg-[#34d399]'
-                }`}
-              >
-                {isAutoPlaying ? '⏸ Pause Demo' : '▶ Play Guided Demo'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearTimers();
-                  setIsAutoPlaying(false);
-                  setActiveDemoStep(0);
-                  restartingRef.current = false;
-                  setDriverRestarting(false);
-                  writeBurst(8);
-                }}
-                className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2.5 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37]"
-              >
-                + Write 8 Pages
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearTimers();
-                  setIsAutoPlaying(false);
-                  setActiveDemoStep(0);
-                  restartingRef.current = false;
-                  setDriverRestarting(false);
-                  freezeSnapshot();
-                }}
-                className="cursor-pointer rounded-md border border-[#785316] bg-[#2a2012] px-2.5 py-1.5 font-mono text-xs text-[#fbbf24] transition hover:border-[#b47b1c] hover:bg-[#362815]"
-              >
-                Freeze Snapshot
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearTimers();
-                  setIsAutoPlaying(false);
-                  setActiveDemoStep(0);
-                  restartingRef.current = false;
-                  setDriverRestarting(false);
-                  triggerCowOverwrite();
-                }}
-                className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2.5 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37]"
-              >
-                Overwrite (CoW)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  clearTimers();
-                  setIsAutoPlaying(false);
-                  setActiveDemoStep(0);
-                  restartingRef.current = false;
-                  setDriverRestarting(false);
-                  injectSigkill();
-                }}
-                className="cursor-pointer rounded-md border border-[#6e2727] bg-[#291517] px-2.5 py-1.5 font-mono text-xs text-[#fca5a5] transition hover:border-[#9e3838] hover:bg-[#361a1d]"
-              >
-                kill -9 Driver
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[#222832] bg-[#161a21] px-4 py-3 sm:gap-2 sm:px-5">
+            <button
+              type="button"
+              onClick={runCollisionScenario}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-xs font-semibold transition sm:px-3 ${
+                isAutoPlaying
+                  ? 'border border-[#10b981] bg-[#0f2f24] text-[#6ee7b7] hover:bg-[#143d2f]'
+                  : 'bg-[#10b981] text-[#06281b] hover:bg-[#34d399]'
+              }`}
+            >
+              {isAutoPlaying ? (
+                <>
+                  <PauseIcon />
+                  <span>Pause Demo</span>
+                </>
+              ) : (
+                <>
+                  <PlayIcon />
+                  <span>{isDemoPaused ? 'Resume Demo' : 'Play Guided Demo'}</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                cancelDemoAndRestartState();
+                writeBurst(8);
+              }}
+              className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37] sm:px-2.5"
+            >
+              + Write 8 Pages
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                cancelDemoAndRestartState();
+                freezeSnapshot();
+              }}
+              className="cursor-pointer rounded-md border border-[#785316] bg-[#2a2012] px-2 py-1.5 font-mono text-xs text-[#fbbf24] transition hover:border-[#b47b1c] hover:bg-[#362815] sm:px-2.5"
+            >
+              Freeze Snapshot
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                cancelDemoAndRestartState();
+                triggerCowOverwrite();
+              }}
+              className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37] sm:px-2.5"
+            >
+              Overwrite (CoW)
+            </button>
+            <button
+              type="button"
+              disabled={driverRestarting}
+              onClick={() => {
+                if (restartingRef.current) return;
+                clearTimers();
+                setIsAutoPlaying(false);
+                setIsDemoPaused(false);
+                setActiveDemoStep(0);
+                demoPhaseIdxRef.current = 0;
+                phaseRemainingMsRef.current = 0;
+                injectSigkill();
+              }}
+              className="cursor-pointer rounded-md border border-[#6e2727] bg-[#291517] px-2 py-1.5 font-mono text-xs text-[#fca5a5] transition hover:border-[#9e3838] hover:bg-[#361a1d] disabled:cursor-not-allowed disabled:opacity-50 sm:px-2.5"
+            >
+              kill -9 Driver
+            </button>
             <button
               type="button"
               onClick={resetSim}
-              className="cursor-pointer font-mono text-xs text-[#8b94a5] underline decoration-[#3c4554] underline-offset-4 hover:text-[#e7eaf0]"
+              className="ml-auto cursor-pointer px-1 py-1 font-mono text-xs text-[#8b94a5] underline decoration-[#3c4554] underline-offset-4 hover:text-[#e7eaf0]"
             >
               Reset
             </button>
@@ -709,7 +825,9 @@ export function App() {
                 }`}
               >
                 {driverRestarting
-                  ? `SIGKILL → respawning (${crash.fault_injection.mean_restart_recovery_ms} ms)…`
+                  ? isDemoPaused
+                    ? `SIGKILL paused (PID ${killedPid} torn down)`
+                    : `SIGKILL → respawning (${crash.fault_injection.mean_restart_recovery_ms} ms)…`
                   : `PID ${currentPid} · malloc: 0`}
               </span>
             </div>
@@ -761,6 +879,10 @@ export function App() {
                   CoW forked
                 </span>
                 <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#647084]" />
+                  Raw 4 KiB (JPEG)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-dashed border-[#5c6678]" />
                   0 B zero tag
                 </span>
@@ -775,7 +897,17 @@ export function App() {
                       PID {killedPid} terminated (SIGKILL) — user-space arena torn down
                     </div>
                     <div className="mt-1 text-[11px] text-[#cbd5e1]">
-                      Respawning fresh <code className="font-mono">dev-zram</code> process ({crash.fault_injection.mean_restart_recovery_ms} ms on QNX 8.0) · Core-1 500 Hz loop: <span className="text-[#34d399]">0 misses</span>
+                      {isDemoPaused ? (
+                        <>
+                          Paused mid-recovery — click <span className="text-[#6ee7b7]">Resume Demo</span> to complete respawn · Core-1 500 Hz loop:{' '}
+                          <span className="text-[#34d399]">0 misses</span>
+                        </>
+                      ) : (
+                        <>
+                          Respawning fresh <code className="font-mono">dev-zram</code> process ({crash.fault_injection.mean_restart_recovery_ms} ms on QNX 8.0) · Core-1 500 Hz loop:{' '}
+                          <span className="text-[#34d399]">0 misses</span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -790,78 +922,119 @@ export function App() {
                   const isSharedSnap = hasSnap && !isEmpty && p.snapShared;
                   const isCowForked = hasSnap && !p.snapShared;
 
-                const livePct = isEmpty || isZero ? 0 : Math.max(12, Math.round((p.liveSlabBytes / PAGE_BYTES) * 100));
-                const snapPct =
-                  p.snapSlabBytes && p.snapSlabBytes > 0
-                    ? Math.max(12, Math.round((p.snapSlabBytes / PAGE_BYTES) * 100))
-                    : 0;
+                  const livePct =
+                    isEmpty || isZero
+                      ? 0
+                      : Math.max(12, Math.round((p.liveSlabBytes / PAGE_BYTES) * 100));
+                  const snapPct =
+                    p.snapSlabBytes && p.snapSlabBytes > 0
+                      ? Math.max(12, Math.round((p.snapSlabBytes / PAGE_BYTES) * 100))
+                      : 0;
+                  const pageTag = `#${p.index.toString().padStart(2, '0')}`;
+                  const cellAria = isCowForked
+                    ? `Page ${pageTag}: ${kindLabel(p.kind)}, CoW forked, snapshot ${p.snapSlabBytes ?? 0} B, live ${p.liveSlabBytes} B`
+                    : isSharedSnap
+                      ? `Page ${pageTag}: ${kindLabel(p.kind)}, snapshot shared ${p.liveSlabBytes} B`
+                      : `Page ${pageTag}: ${kindLabel(p.kind)}, ${p.liveSlabBytes} B slab`;
 
-                return (
-                  <button
-                    key={p.index}
-                    type="button"
-                    onClick={() => setSelectedIdx(p.index)}
-                    onMouseEnter={() => setSelectedIdx(p.index)}
-                    title={`Page #${p.index} (${kindLabel(p.kind)})`}
-                    className={`group relative flex h-12 cursor-pointer flex-col justify-end overflow-hidden rounded-[5px] transition ${
-                      isEmpty && !hasSnap
-                        ? 'border border-[#202631] bg-[#151920]'
-                        : isZero && !isCowForked
-                          ? 'border border-dashed border-[#495366] bg-[#151920]'
-                          : isSharedSnap
-                            ? 'border border-[#f59e0b]/85 bg-[#171c24]'
-                            : isCowForked
-                              ? 'border border-[#f59e0b]/70 bg-[#171c24]'
-                              : 'border border-[#2b3442] bg-[#171c24]'
-                    } ${isSelected ? 'ring-2 ring-[#e7eaf0] ring-offset-1 ring-offset-[#111419]' : ''}`}
-                  >
-                    {/* Page hex label */}
-                    <span className="pointer-events-none absolute top-1 left-1.5 z-10 font-mono text-[9.5px] leading-none text-[#7b8496]">
-                      {p.index.toString(16).toUpperCase().padStart(2, '0')}
-                    </span>
-
-                    {/* Shared snapshot pin dot */}
-                    {isSharedSnap && (
+                  return (
+                    <button
+                      key={p.index}
+                      type="button"
+                      onClick={() => setSelectedIdx(p.index)}
+                      onMouseEnter={() => setSelectedIdx(p.index)}
+                      title={`Page ${pageTag} (${kindLabel(p.kind)})`}
+                      aria-label={cellAria}
+                      aria-pressed={isSelected}
+                      className={`group relative flex h-12 cursor-pointer flex-col justify-end overflow-hidden rounded-[5px] transition ${
+                        isEmpty && !hasSnap
+                          ? 'border border-[#202631] bg-[#151920]'
+                          : isZero && !isCowForked
+                            ? 'border border-dashed border-[#495366] bg-[#151920]'
+                            : isSharedSnap
+                              ? 'border border-[#f59e0b]/85 bg-[#171c24]'
+                              : isCowForked
+                                ? 'border border-[#f59e0b]/70 bg-[#171c24]'
+                                : 'border border-[#2b3442] bg-[#171c24]'
+                      } ${
+                        isSelected && !driverRestarting
+                          ? 'ring-2 ring-[#e7eaf0] ring-offset-1 ring-offset-[#111419]'
+                          : ''
+                      }`}
+                    >
+                      {/* Unified decimal page label with dark contrast badge over tall 82% bars */}
                       <span
-                        className="pointer-events-none absolute top-1 right-1.5 z-10 h-1.5 w-1.5 rounded-full bg-[#f59e0b]"
-                        aria-hidden="true"
-                      />
-                    )}
-
-                    {/* Zero-page tag */}
-                    {isZero && !isCowForked && (
-                      <span className="pointer-events-none mb-1.5 self-center font-mono text-[9.5px] font-medium text-[#8e98ab]">
-                        0B
+                        className={`pointer-events-none absolute top-1 left-1 z-10 rounded-[3px] px-1 py-[1px] font-mono text-[9px] leading-none ${
+                          isEmpty && !hasSnap
+                            ? 'text-[#6c7587]'
+                            : 'bg-[#111419]/85 text-[#dbe2ee]'
+                        }`}
+                      >
+                        {pageTag}
                       </span>
-                    )}
 
-                    {/* Bar fill: split amber+emerald when CoW-forked, single proportional bar otherwise */}
-                    {isCowForked ? (
-                      <div className="flex h-full w-full items-end gap-[2px] px-[3px] pb-[3px]">
-                        <div
-                          style={{ height: `${Math.min(82, snapPct)}%` }}
-                          className="w-1/2 rounded-[2px] bg-[#f59e0b] transition-all duration-300"
+                      {/* Shared snapshot pin dot */}
+                      {isSharedSnap && (
+                        <span
+                          className="pointer-events-none absolute top-1 right-1 z-10 h-1.5 w-1.5 rounded-full bg-[#f59e0b]"
+                          aria-hidden="true"
                         />
-                        <div
-                          style={{ height: `${Math.min(82, livePct)}%` }}
-                          className="w-1/2 rounded-[2px] bg-[#10b981] transition-all duration-300"
-                        />
-                      </div>
-                    ) : (
-                      livePct > 0 && (
-                        <div className=" flex h-full w-full items-end px-[3px] pb-[3px]">
-                          <div
-                            style={{ height: `${Math.min(82, livePct)}%` }}
-                            className={`w-full rounded-[2px] transition-all duration-300 ${
-                              p.kind === 'jpeg' ? 'bg-[#647084]' : 'bg-[#10b981]'
-                            }`}
-                          />
+                      )}
+
+                      {/* Zero-page tag */}
+                      {isZero && !isCowForked && (
+                        <span className="pointer-events-none mb-1.5 self-center font-mono text-[9.5px] font-medium text-[#8e98ab]">
+                          0B
+                        </span>
+                      )}
+
+                      {/* Bar fill: split amber+emerald/gray when CoW-forked (with visible dashed 0B markers), single bar otherwise */}
+                      {isCowForked ? (
+                        <div className="flex h-full w-full items-end gap-[2px] px-[3px] pb-[3px]">
+                          {snapPct > 0 ? (
+                            <div
+                              style={{ height: `${Math.min(82, snapPct)}%` }}
+                              className="w-1/2 rounded-[2px] bg-[#f59e0b] transition-all duration-300"
+                            />
+                          ) : (
+                            <div
+                              style={{ height: '24%' }}
+                              className="flex w-1/2 items-center justify-center rounded-[2px] border border-dashed border-[#f59e0b]/90 bg-[#f59e0b]/15 font-mono text-[7px] leading-none text-[#fbbf24]"
+                            >
+                              0
+                            </div>
+                          )}
+                          {livePct > 0 ? (
+                            <div
+                              style={{ height: `${Math.min(82, livePct)}%` }}
+                              className={`w-1/2 rounded-[2px] transition-all duration-300 ${
+                                p.kind === 'jpeg' ? 'bg-[#647084]' : 'bg-[#10b981]'
+                              }`}
+                            />
+                          ) : (
+                            <div
+                              style={{ height: '24%' }}
+                              className="flex w-1/2 items-center justify-center rounded-[2px] border border-dashed border-[#10b981]/90 bg-[#10b981]/15 font-mono text-[7px] leading-none text-[#34d399]"
+                            >
+                              0
+                            </div>
+                          )}
                         </div>
-                      )
-                    )}
-                  </button>
-                );
-              })}
+                      ) : (
+                        livePct > 0 && (
+                          <div className="flex h-full w-full items-end px-[3px] pb-[3px]">
+                            <div
+                              style={{ height: `${Math.min(82, livePct)}%` }}
+                              className={`w-full rounded-[2px] transition-all duration-300 ${
+                                p.kind === 'jpeg' ? 'bg-[#647084]' : 'bg-[#10b981]'
+                              }`}
+                            />
+                          </div>
+                        )
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -950,43 +1123,27 @@ export function App() {
           className="mb-8 rounded-xl border border-[#dedbd2] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:p-6"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-bold tracking-tight text-[#111419]">
-              Same 16 MiB Reserved RAM: Stock <code className="font-mono text-[16px]">devb-ram</code> vs{' '}
-              <code className="font-mono text-[16px]">dev-zram</code>
+            <h2 className="text-base font-bold tracking-tight text-[#111419] sm:text-lg">
+              Same 16 MiB Reserved RAM: Stock <code className="font-mono">devb-ram</code> vs{' '}
+              <code className="font-mono">dev-zram</code>
             </h2>
-            <span className="font-mono text-xs text-[#636a78]">
-              Measured on QNX 8.0 QEMU + KVM
+            <span className="font-mono text-[11px] text-[#636a78]">
+              QNX 8.0 QEMU + KVM · {benchmarkComparison.basisBadge}
             </span>
           </div>
-
-          <p className="mt-1 text-sm text-[#525866]">
-            Both drivers reserve and prefault 16.0 MiB upfront. Toggle real workloads measured on QNX
-            OS 8.0 to compare how much data fits before <code className="font-mono">ENOSPC</code>:
+          <p className="mt-1 text-[13px] text-[#525866]">
+            Both drivers reserve and prefault 16.0 MiB upfront. Toggle real QNX 8.0 workloads to compare direct <code className="font-mono">ENOSPC</code> capacity runs and 13-file corpus ratios:
           </p>
 
-          {/* Workload switcher pills */}
-          <div className="mt-4 flex flex-wrap gap-1.5">
-            {(
-              [
-                'slog2',
-                'mixed',
-                'corpus_lz4',
-                'corpus_zstd',
-                'camera_ctrl',
-              ] as const
-            ).map((key) => {
-              const labels: Record<WorkloadKey, string> = {
-                slog2: 'Live QNX slog2 · 2.92×',
-                mixed: 'Mixed Logs + ELF · 1.70×',
-                corpus_lz4: '13-File Corpus (LZ4) · 1.81×',
-                corpus_zstd: '13-File Corpus (Zstd) · 2.33×',
-                camera_ctrl: 'Camera JPEG · 1.00× Control',
-              };
+          {/* Workload Toggle Pills (driven directly from parsed JSON presets) */}
+          <div className="mt-3.5 flex flex-wrap gap-2">
+            {WORKLOAD_KEYS.map((key) => {
               const active = workloadKey === key;
               return (
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setWorkloadKey(key)}
                   className={`cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-medium transition ${
                     active
@@ -994,7 +1151,7 @@ export function App() {
                       : 'border border-[#dedbd2] bg-[#f8f7f3] text-[#454b57] hover:bg-[#efede6]'
                   }`}
                 >
-                  {labels[key]}
+                  {comparisonPresets[key].pill}
                 </button>
               );
             })}
@@ -1027,7 +1184,7 @@ export function App() {
                   dev-zram (/dev/zram0, zero-malloc slab arena)
                 </span>
                 <span className="font-mono font-bold text-[#047857]">
-                  {benchmarkComparison.zramMib.toFixed(2)} MiB stored ({benchmarkComparison.multiplier.toFixed(2)}×)
+                  {benchmarkComparison.zramMib.toFixed(2)} MiB {benchmarkComparison.unitLabel} ({benchmarkComparison.multiplier.toFixed(2)}×)
                 </span>
               </div>
               <div className="h-7 w-full overflow-hidden rounded-md bg-[#efede6]">

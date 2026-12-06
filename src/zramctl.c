@@ -32,13 +32,20 @@
 
 static int parse_u64_size(const char *str, uint64_t *out)
 {
-    if (str == NULL || *str == '\0' || out == NULL) {
+    if (str == NULL || out == NULL) {
+        return -1;
+    }
+    const char *p = str;
+    while (isspace((unsigned char)*p)) {
+        p++;
+    }
+    if (*p == '\0' || *p == '-') {
         return -1;
     }
     char *end = NULL;
     errno = 0;
-    unsigned long long val = strtoull(str, &end, 0);
-    if (errno != 0 || end == str) {
+    unsigned long long val = strtoull(p, &end, 0);
+    if (errno != 0 || end == p) {
         return -1;
     }
 
@@ -94,14 +101,19 @@ static void print_usage(const char *prog)
 {
     fprintf(stderr,
             "Usage:\n"
-            "  %s status [device] [--json]\n"
-            "  %s snapshot [device] [--json]\n"
+            "  %s status [device] [-j|--json]\n"
+            "  %s snapshot [device] [-j|--json]\n"
             "  %s compact [device]\n"
             "  %s reset [device]\n"
-            "  %s discard [device] --offset <bytes> --length <bytes>\n"
+            "  %s discard [device] -o|--offset <bytes> -l|--length <bytes>\n"
             "  %s mem-limit <bytes> [device]\n"
             "\n"
-            "Default device: %s\n",
+            "Options:\n"
+            "  -d, --device <path>   Target device path (default: %s)\n"
+            "  -j, --json            Emit machine-readable JSON output\n"
+            "  -o, --offset <bytes>  Discard start byte offset (supports K/M/G)\n"
+            "  -l, --length <bytes>  Discard byte length (supports K/M/G)\n"
+            "  -h, --help            Show this help message\n",
             prog, prog, prog, prog, prog, prog, ZRAM_DEFAULT_DEVICE_PATH);
 }
 
@@ -397,8 +409,11 @@ static int cmd_mem_limit(const char *dev_path, uint64_t limit_bytes)
                     &limit_bytes, sizeof(limit_bytes), NULL);
     (void)close(fd);
     if (rc != EOK) {
-        fprintf(stderr, "zramctl: DCMD_ZRAM_SET_MEMLIMIT failed on %s: %s\n",
-                dev_path, strerror(rc));
+        fprintf(stderr, "zramctl: DCMD_ZRAM_SET_MEMLIMIT failed on %s: %s%s\n",
+                dev_path, strerror(rc),
+                (rc == EINVAL)
+                    ? " (cannot exceed startup --mem-limit / slab_arena_bytes)"
+                    : "");
         return EXIT_FAILURE;
     }
 

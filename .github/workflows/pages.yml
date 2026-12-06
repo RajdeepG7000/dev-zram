@@ -52,19 +52,44 @@ jobs:
           cp -r docs/codelab-site/dev-zram-compressed-ram-resmgr/. _site/codelab/
           cp -r docs/codelab-site/dev-zram-compressed-ram-resmgr/. _site/codelab-site/dev-zram-compressed-ram-resmgr/
 
-          # Normalize any protocol-relative // asset URLs to explicit https:// in claat HTML
+          # Sanitize claat HTML & JSON: https:// URLs, strip GA IDs, inject depth-matched home-url, escape <*.h>
           python3 - <<'PY_CLEAN_CLAAT'
           import re
           from pathlib import Path
 
-          for p in [
-              Path("_site/codelab/index.html"),
-              Path("_site/codelab-site/dev-zram-compressed-ram-resmgr/index.html"),
-          ]:
+          html_targets = [
+              (Path("_site/codelab/index.html"), "../"),
+              (Path("_site/codelab-site/dev-zram-compressed-ram-resmgr/index.html"), "../../"),
+          ]
+          for p, home_url in html_targets:
               html = p.read_text(encoding="utf-8")
               html = html.replace('href="//', 'href="https://').replace('src="//', 'src="https://')
               html = re.sub(r'gaid="UA-[^"]*"', 'gaid=""', html)
+              html = re.sub(r'<code><([a-zA-Z0-9_./+-]+\.h)></code>', r'<code>&lt;\1&gt;</code>', html)
+              if re.search(r'<google-codelab\b[^>]*\bhome-url="[^"]*"', html):
+                  html = re.sub(
+                      r'(<google-codelab\b[^>]*?)\bhome-url="[^"]*"',
+                      rf'\1home-url="{home_url}"',
+                      html,
+                      count=1,
+                  )
+              else:
+                  html = re.sub(
+                      r'<google-codelab\b',
+                      f'<google-codelab home-url="{home_url}"',
+                      html,
+                      count=1,
+                  )
               p.write_text(html, encoding="utf-8", newline="\n")
+
+          for jp in [
+              Path("_site/codelab/codelab.json"),
+              Path("_site/codelab-site/dev-zram-compressed-ram-resmgr/codelab.json"),
+          ]:
+              if jp.is_file():
+                  jtxt = jp.read_text(encoding="utf-8")
+                  jtxt = re.sub(r'"mainga"\s*:\s*"UA-[^"]*"', '"mainga": ""', jtxt)
+                  jp.write_text(jtxt, encoding="utf-8", newline="\n")
           PY_CLEAN_CLAAT
 
       - name: Upload GitHub Pages artifact
