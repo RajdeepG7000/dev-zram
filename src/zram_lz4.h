@@ -1,5 +1,5 @@
 /*
- * zram_lz4.h - Dependency-free, bounds-checked LZ4 fast block codec in C11.
+ * zram_lz4.h - Zero-runtime-malloc wrapper over system/SDK liblz4.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -13,8 +13,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-size_t zram_lz4_compress_bound(size_t input_size);
 
 int zram_lz4_compress(const uint8_t *src, size_t src_len,
                       uint8_t *dst, size_t dst_cap);

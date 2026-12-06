@@ -29,10 +29,31 @@
 
 ---
 
+## Code Map
+
+- **Core Resource Manager & Backing Store (`src/`, `include/` — `3,465` -> `3,448` lines):**
+  - [`src/dev_zram.c`](src/dev_zram.c) (`1,485` -> `1,482`): Multi-threaded QNX 8.0 Resource Manager (`/dev/zram0`, `.stats`, `.snap`), `procmgr_ability()` lockdown, `slog2`, `DCMD_CAM_DEVINFO`, static OCB/thread pool.
+  - [`src/zram_store.c`](src/zram_store.c) (`1,679` -> `1,676`): 4 KiB compressed page store, startup `mmap` 12-class zero-`malloc` slab arena, 16 `PTHREAD_PRIO_INHERIT` stripes, `< 50 us` CoW snapshots, idle Zstd compaction.
+  - [`src/zram_store.h`](src/zram_store.h) (`77` -> `77`): Internal C API for the compressed page store, snapshots, and background compaction.
+  - [`src/zram_lz4.c`](src/zram_lz4.c) (`64` -> `55`): Zero-heap stack-state wrapper (`LZ4_compress_fast_extState`) around QNX SDP 8.0 `liblz4`.
+  - [`src/zram_lz4.h`](src/zram_lz4.h) (`29` -> `27`): Internal header for stack-allocated LZ4 fast-path compression/decompression.
+  - [`include/zram_protocol.h`](include/zram_protocol.h) (`131` -> `131`): Public `<devctl.h>` command codes (`DCMD_ZRAM_*`), wire structs, and statistics schema.
+- **Admin CLI, Benchmarks, Demo Controller & Tests (`src/zramctl.c`, `tools/`, `tests/`, `examples/`, `demos/`, `web/`):**
+  - [`src/zramctl.c`](src/zramctl.c) (`527` -> `521`): Companion `devctl` admin CLI (`status`, `snapshot`, `compact`, `discard`, `mem-limit`, `reset`).
+  - [`tools/zram_bench.c`](tools/zram_bench.c) (`2,282` -> `2,281`, moved from `src/`): On-target QNX benchmark tool (synthetic profiles, `--files` real-data corpus, `--raw-bench` `devb-ram` comparison).
+  - [`tools/qnx_arm_rt_ctrl.c`](tools/qnx_arm_rt_ctrl.c) (`2,314` -> `2,308`, moved from `src/`): Example 3-thread QNX 8.0 500 Hz `mlockall` RT robot controller, SPSC flight recorder, and `--isolation-bench` harness.
+  - [`tests/test_store_host.c`](tests/test_store_host.c) (`852` -> `852`): Unit, 8-thread concurrency, CoW snapshot, and 50,000-op slab churn test suite (runs on both Linux host and QNX 8.0 target).
+  - [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) (`102` -> `102`): Standalone Codelab tutorial client demonstrating `DCMD_ZRAM_SNAPSHOT` CoW immutability.
+  - [`demos/physical_ai_arm/mujoco_arm_demo.py`](demos/physical_ai_arm/mujoco_arm_demo.py) (`1,474` -> `1,454`): Host-side MuJoCo 6-DOF physics plant, 100 Hz TCP client, and off-screen HUD MP4 renderer.
+  - [`web/src/`](web/src) (`5,718` -> `5,713` across 18 TS/TSX files): Static React/TypeScript `dev-zram Studio` telemetry viewer.
+- **Post-Freeze Dead-Code Trim Total:** **`16,734` -> `16,679` lines** (`-55` dead lines removed; C/Header/Python 12 files: `11,016` -> `10,966`, `-50` lines).
+
+---
+
 ## Why `dev-zram` Exists
 
 1. **Flash wears out under continuous logging ([NHTSA Recall `21V-035`](https://api.nhtsa.gov/recalls/campaignNumber?campaignNumber=21V035), `134,951` vehicles):** Continuous diagnostic logging and caching exhausted the soldered `8 GB` eMMC on 2012–2018 Tesla Model S/X MCUv1 units, disabling rearview cameras and defrosters. *(Tesla MCUv1 ran **Linux**, not QNX — cited strictly as field evidence of automotive eMMC wear.)*
-2. **QNX OS 8.0 has no swap, by design:** [QNX SDP 8.0 officially discontinued On-Demand Paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) so `procnto` never takes unpredictable page-fault latency, and hypervisor guests (`.qvmconf`) and robotics controllers run inside fixed physical RAM carve-outs. Transparent MMU swap compression would reintroduce unbounded worst-case execution time (`WCET`) jitter.
+2. **All memory stays in physical RAM (no swap, no demand paging):** QNX keeps all memory in physical RAM (there's no swap), and SDP 8.0 also discontinued [on-demand paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) for more predictable timing, while hypervisor guests (`.qvmconf`) and robotics controllers run inside fixed physical RAM carve-outs. Adding transparent MMU page-fault or swap compression would reintroduce unbounded worst-case execution time (`WCET`) jitter.
 
 `dev-zram` therefore compresses **explicit, opt-in storage** (`/dev/zram0`, `/mnt/zram` via `fs-qnx6.so`, and `/dev/zram0.snap`) inside an MMU-isolated, `procmgr_ability()`-sandboxed user-space resource manager — never anonymous process memory, and never on the kernel's page-fault path.
 
@@ -211,9 +232,9 @@ cd web && npm install && npm test && npm run dev
 | **6** | **Power-Safe QNX6 Mount (`devb-loopback`, `io-blk.so`, `fs-qnx6.so`, `mkqnx6fs`, `IOFUNC_PC_SYNC_IO`, `DCMD_CAM_DEVINFO`)** | [`src/dev_zram.c`](src/dev_zram.c), [`scripts/verify_qnx_qemu.sh`](scripts/verify_qnx_qemu.sh) | [`qnx6_mount_verify.txt`](examples/real_qnx8_qemu/qnx6_mount_verify.txt) (`/mnt/zram` `7.82x`, `0 EBUSY`) |
 | **7** | **Priority-Propagating IPC (`ctp->info.priority >= --rt-prio-cutoff`)** | [`src/dev_zram.c`](src/dev_zram.c) | [`physical_ai_episode_report.json`](examples/real_qnx8_qemu/physical_ai_episode_report.json) (`2,995/2,995` `rt_fastpath_writes`) |
 | **8** | **Real-Time Priority Inheritance (`PTHREAD_PRIO_INHERIT` 16-Stripe Mutexes)** | [`src/zram_store.c`](src/zram_store.c), [`tests/test_store_host.c`](tests/test_store_host.c) | [`qnx_target_unit_tests.txt`](examples/real_qnx8_qemu/qnx_target_unit_tests.txt) (8-thread stress passes natively on QNX) |
-| **9** | **CPU Core Affinity (`ThreadCtl`, `_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT`, `_NTO_TCTL_RUNMASK`)** | [`src/dev_zram.c`](src/dev_zram.c), [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | [`rt_isolation_ab_report.json`](examples/real_qnx8_qemu/rt_isolation_ab_report.json) (`+8.90 us` `p99` delta under `182k+` Core-0 ops) |
-| **10** | **Wired Deterministic RT Loop (`mlockall`, `SCHED_FIFO`, `ClockPeriod(250 us)`, `TIMER_ABSTIME`)** | [`src/qnx_arm_rt_ctrl.c`](src/qnx_arm_rt_ctrl.c) | `500 Hz` (`p50=45.80 us`, `p99=188.69 us`, `0` misses, `0.17 us` QNX-internal halt) |
-| **11** | **Hardware Cycle Timing (`ClockCycles()`, `SYSPAGE_ENTRY(qtime)->cycles_per_sec`)** | [`src/zram_store.c`](src/zram_store.c), [`src/zram_bench.c`](src/zram_bench.c) | [`zram_bench_report.json`](examples/real_qnx8_qemu/zram_bench_report.json) & [`baseline_vs_devbram_report.json`](examples/real_qnx8_qemu/baseline_vs_devbram_report.json) (`--raw-bench` 4 KiB `p50`/`p99`) |
+| **9** | **CPU Core Affinity (`ThreadCtl`, `_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT`, `_NTO_TCTL_RUNMASK`)** | [`src/dev_zram.c`](src/dev_zram.c), [`tools/qnx_arm_rt_ctrl.c`](tools/qnx_arm_rt_ctrl.c) | [`rt_isolation_ab_report.json`](examples/real_qnx8_qemu/rt_isolation_ab_report.json) (`+8.90 us` `p99` delta under `182k+` Core-0 ops) |
+| **10** | **Wired Deterministic RT Loop (`mlockall`, `SCHED_FIFO`, `ClockPeriod(250 us)`, `TIMER_ABSTIME`)** | [`tools/qnx_arm_rt_ctrl.c`](tools/qnx_arm_rt_ctrl.c) | `500 Hz` (`p50=45.80 us`, `p99=188.69 us`, `0` misses, `0.17 us` QNX-internal halt) |
+| **11** | **Hardware Cycle Timing (`ClockCycles()`, `SYSPAGE_ENTRY(qtime)->cycles_per_sec`)** | [`src/zram_store.c`](src/zram_store.c), [`tools/zram_bench.c`](tools/zram_bench.c) | [`zram_bench_report.json`](examples/real_qnx8_qemu/zram_bench_report.json) & [`baseline_vs_devbram_report.json`](examples/real_qnx8_qemu/baseline_vs_devbram_report.json) (`--raw-bench` 4 KiB `p50`/`p99`) |
 | **12** | **Instrumented Microkernel Tracing (`TraceEvent`, `tracelogger`, `traceprinter`)** | [`src/dev_zram.c`](src/dev_zram.c), [`scripts/verify_qnx_qemu.sh`](scripts/verify_qnx_qemu.sh) | [`qnx8_kernel_trace_excerpt.txt`](examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt) (`pid 1228823` `USREVENT:101` + `MSG_REPLYV`) |
 | **13** | **QNX Stock Drivers & Crash Cores (`devb-ram` baseline, `dumper`, `procnto-smp-instr`, `libc.so.6`)** | [`scripts/verify_baseline_vs_devbram.sh`](scripts/verify_baseline_vs_devbram.sh), [`scripts/bench_real_data.sh`](scripts/bench_real_data.sh) | [`baseline_vs_devbram_report.json`](examples/real_qnx8_qemu/baseline_vs_devbram_report.json) (`2.92x` / `1.70x`) & [`real_data_report.json`](examples/real_qnx8_qemu/real_data_report.json) (`dumper` core `2.07x` LZ4) |
 | **14** | **Native QNX SDP 8.0 Codecs (`<lz4/lz4.h>` `-llz4` & `<zstd/zstd.h>` `-lzstd`)** | [`src/zram_lz4.c`](src/zram_lz4.c), [`src/zram_store.c`](src/zram_store.c) | Stack `LZ4_compress_fast_extState` (`1.81x` vs `1.80x` CLI) + pre-warmed `ZSTD_CCtx` (`2.33x`) |

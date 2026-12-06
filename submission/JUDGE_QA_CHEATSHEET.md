@@ -1,11 +1,11 @@
 # Judge Technical Q&A Cheatsheet — `dev-zram` on QNX OS 8.0
 
-*All empirical metrics cited below were **measured on QNX 8.0 QEMU + KVM** (`QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64`, hardware `ClockCycles()` timing, commit `1e89134`) and stored in `examples/real_qnx8_qemu/`.*
+*All empirical metrics cited below were **measured on QNX 8.0 QEMU + KVM** (`QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64`, hardware `ClockCycles()` timing) and stored in `examples/real_qnx8_qemu/`.*
 
 ---
 
 ### Q1. Why not implement transparent anonymous swap or MMU page-fault compression?
-- **Architectural Reason:** QNX SDP 8.0 [officially discontinued On-Demand Paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) because trapping arbitrary pointer dereferences on an MMU page fault injects decompression + lock delays directly into worst-case execution time (`WCET`) analysis.
+- **Architectural Reason:** QNX keeps all memory in physical RAM (there's no swap), and SDP 8.0 also discontinued [on-demand paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) for more predictable timing — trapping arbitrary pointer dereferences on an MMU page fault would inject decompression and lock delays directly into worst-case execution time (`WCET`) analysis.
 - **Our Design:** `dev-zram` never touches `procnto`'s virtual-memory fault path. Hard-RT code, stacks, and control state stay wired in physical DRAM (`mlockall(MCL_CURRENT | MCL_FUTURE)`), while applications **explicitly opt in** to compressed storage via POSIX `write`/`pwrite` on `/dev/zram0` or file I/O on `/mnt/zram` (`fs-qnx6.so`), keeping compression on explicit storage IPC boundaries (`MsgSendv`).
 
 ### Q2. Doesn't `dev-zram` also reserve its RAM upfront, just like `devb-ram`? Then what do you actually save?
@@ -29,7 +29,7 @@
 - **Honest caveat:** `dev-zram` is a RAM disk, so data written before a crash is lost unless a snapshot was flushed elsewhere; the point is that the fault is contained to one process and recovery is fast.
 
 ### Q5. Can heavy `/dev/zram0` compression, Zstd compaction, or snapshots perturb a hard real-time control loop?
-- **3-layer isolation (`src/dev_zram.c`, `src/qnx_arm_rt_ctrl.c`):** memory wiring (`mlockall` + prefaulted stacks/rings), lock-free producer decoupling (Priority-25 loop makes zero socket/file/`snprintf` calls), and core pinning (`dev-zram --runmask 0x1` + Priority-8 `--bg-zstd` on Core 0; `--rt-core 1` for the loop).
+- **3-layer isolation (`src/dev_zram.c`, `tools/qnx_arm_rt_ctrl.c`):** memory wiring (`mlockall` + prefaulted stacks/rings), lock-free producer decoupling (Priority-25 loop makes zero socket/file/`snprintf` calls), and core pinning (`dev-zram --runmask 0x1` + Priority-8 `--bg-zstd` on Core 0; `--rt-core 1` for the loop).
 - **Measured A/B (`rt_isolation_ab_report.json`):** Over `2,000` cycles at `500 Hz`, idle Core 0 gave `p50 = 48.53 us`, `p99 = 246.90 us`, `max = 1,003.29 us`, **`0` misses**; with `162,816` Core-0 writes, `20,096` reads, `315` Zstd compactions, and `27` CoW snapshots (`46 us`): `p50 = 32.58 us`, **`p99 = 255.80 us` (`+8.90 us`)**, `max = 998.20 us`, **`0` misses**, `runtime_malloc_calls = 0`.
 
 ### Q6. How do you prevent priority inversion, and why 16 lock stripes instead of 64? How fast are snapshots really?

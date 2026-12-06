@@ -28,7 +28,7 @@ QNX_ARM_DIR    := build/aarch64le
 QNX_X86_BINS   := $(QNX_X86_DIR)/dev-zram $(QNX_X86_DIR)/zramctl $(QNX_X86_DIR)/zram-bench $(QNX_X86_DIR)/hello-cow-snap $(QNX_X86_DIR)/test-store-qnx
 QNX_ARM_BINS   := $(QNX_ARM_DIR)/dev-zram $(QNX_ARM_DIR)/zramctl $(QNX_ARM_DIR)/zram-bench $(QNX_ARM_DIR)/hello-cow-snap $(QNX_ARM_DIR)/test-store-qnx
 
-ifneq ($(wildcard src/qnx_arm_rt_ctrl.c),)
+ifneq ($(wildcard tools/qnx_arm_rt_ctrl.c),)
 QNX_X86_BINS   += $(QNX_X86_DIR)/qnx-arm-rt-ctrl
 QNX_ARM_BINS   += $(QNX_ARM_DIR)/qnx-arm-rt-ctrl
 endif
@@ -58,9 +58,9 @@ $(QNX_X86_DIR)/zramctl: src/zramctl.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) src/zramctl.c -o $@
 
-$(QNX_X86_DIR)/zram-bench: src/zram_bench.c include/zram_protocol.h
+$(QNX_X86_DIR)/zram-bench: tools/zram_bench.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
-	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) src/zram_bench.c -o $@
+	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) tools/zram_bench.c -o $@
 
 $(QNX_X86_DIR)/hello-cow-snap: examples/hello_cow_snap.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
@@ -70,9 +70,9 @@ $(QNX_X86_DIR)/test-store-qnx: tests/test_store_host.c $(CORE_SRCS) $(HEADERS)
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) tests/test_store_host.c $(CORE_SRCS) -o $@ $(QNX_CODEC_LIBS)
 
-$(QNX_X86_DIR)/qnx-arm-rt-ctrl: src/qnx_arm_rt_ctrl.c include/zram_protocol.h
+$(QNX_X86_DIR)/qnx-arm-rt-ctrl: tools/qnx_arm_rt_ctrl.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
-	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) src/qnx_arm_rt_ctrl.c -o $@ -lsocket -lm
+	$(QCC) $(QNX_X86_ARCH) $(QNX_CFLAGS) tools/qnx_arm_rt_ctrl.c -o $@ -lsocket -lm
 
 $(QNX_ARM_DIR)/dev-zram: src/dev_zram.c $(CORE_SRCS) $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -82,9 +82,9 @@ $(QNX_ARM_DIR)/zramctl: src/zramctl.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) src/zramctl.c -o $@
 
-$(QNX_ARM_DIR)/zram-bench: src/zram_bench.c include/zram_protocol.h
+$(QNX_ARM_DIR)/zram-bench: tools/zram_bench.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
-	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) src/zram_bench.c -o $@
+	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) tools/zram_bench.c -o $@
 
 $(QNX_ARM_DIR)/hello-cow-snap: examples/hello_cow_snap.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
@@ -94,9 +94,9 @@ $(QNX_ARM_DIR)/test-store-qnx: tests/test_store_host.c $(CORE_SRCS) $(HEADERS)
 	@mkdir -p $(dir $@)
 	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) tests/test_store_host.c $(CORE_SRCS) -o $@ $(QNX_CODEC_LIBS)
 
-$(QNX_ARM_DIR)/qnx-arm-rt-ctrl: src/qnx_arm_rt_ctrl.c include/zram_protocol.h
+$(QNX_ARM_DIR)/qnx-arm-rt-ctrl: tools/qnx_arm_rt_ctrl.c include/zram_protocol.h
 	@mkdir -p $(dir $@)
-	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) src/qnx_arm_rt_ctrl.c -o $@ -lsocket -lm
+	$(QCC) $(QNX_ARM_ARCH) $(QNX_CFLAGS) tools/qnx_arm_rt_ctrl.c -o $@ -lsocket -lm
 
 clean:
 	rm -rf build

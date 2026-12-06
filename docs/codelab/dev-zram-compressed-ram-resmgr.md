@@ -17,7 +17,7 @@ Duration: 3:00
 
 In this codelab, you will build, cross-compile, deploy, mount, and kernel-trace **`dev-zram`** — a zero-runtime-`malloc`, capability-sandboxed **ephemeral writable compressed POSIX block and storage Resource Manager** (`/dev/zram0`, `/dev/zram0.snap`, `/dev/zram0.stats`) for **QNX OS 8.0**.
 
-On QNX OS 8.0, device drivers and storage layers run as isolated user-space processes communicating through synchronous message passing (`MsgSendv` -> `MsgReceivev` -> `MsgReplyv`) rather than inside the microkernel. Because QNX SDP 8.0 discontinued on-demand paging so `procnto` never incurs page-fault latency spikes on pointer dereferences, compressing opt-in runtime files (`slog2` diagnostic logs, `.kev` trace buffers, `dumper` crash cores, and telemetry ring buffers) inside a user-space Resource Manager increases RAM storage density while keeping compression completely off the kernel's MMU fault path and avoiding flash wear.
+On QNX OS 8.0, device drivers and storage layers run as isolated user-space processes communicating through synchronous message passing (`MsgSendv` -> `MsgReceivev` -> `MsgReplyv`) rather than inside the microkernel. QNX keeps all memory in physical RAM (there's no swap), and SDP 8.0 also discontinued [on-demand paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) for more predictable timing. Compressing opt-in runtime files (`slog2` diagnostic logs, `.kev` trace buffers, `dumper` crash cores, and telemetry ring buffers) inside a user-space Resource Manager increases data stored per reserved MiB while keeping compression completely off the kernel's MMU fault path and avoiding flash wear.
 
 ![dev-zram QNX 8.0 Architecture](img/architecture.svg)
 
@@ -406,7 +406,7 @@ The native unit run (`examples/real_qnx8_qemu/qnx_target_unit_tests.txt`) ends w
 ## Optional Preview: Core-Isolated Robot Flight Recorder
 Duration: 2:00
 
-`src/qnx_arm_rt_ctrl.c` and `demos/physical_ai_arm/` demonstrate how a hard real-time loop stays isolated on Core 1 while streaming simulated 6-DOF robot episodes into `dev-zram` on Core 0:
+`tools/qnx_arm_rt_ctrl.c` and `demos/physical_ai_arm/` demonstrate how a hard real-time loop stays isolated on Core 1 while streaming simulated 6-DOF robot episodes into `dev-zram` on Core 0:
 
 - **Thread 1 (Network Bridge, `SCHED_OTHER` Priority 10, Core 0):** Exchanges simulated 6-DOF MuJoCo state and torque packets over TCP (`100 Hz`).
 - **Thread 2 (Wired QNX Control Loop, `SCHED_FIFO` Priority 25, `500 Hz`, `--rt-core 1`):** Wires memory with `mlockall(MCL_CURRENT | MCL_FUTURE)` + stack/buffer prefaulting, performs **zero socket, file, or `snprintf` I/O**, and pushes 256-byte binary headers into a lock-free SPSC ring (`2,995` frames @ `500 Hz`, `p50=45.80 us`, `p99=188.69 us`, `max=1,073.56 us < 2,000 us`, `0` missed deadlines, `0` SPSC drops, `0.17 us` QNX-internal halt when a simulated rail-mounted safety bumper contacts the arm at `t=3.99 s`; A/B isolation `p99` delta `+8.90 us` under `162,816` Core-0 writes + `20,096` reads, measured on QNX 8.0 QEMU + KVM).

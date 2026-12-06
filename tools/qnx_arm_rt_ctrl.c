@@ -60,7 +60,6 @@
 
 #define ARM_PI                      3.14159265358979323846
 #define ARM_NUM_JOINTS              6U
-#define ARM_CONTROL_HZ              500U
 #define ARM_PERIOD_NS               2000000ULL  /* 500 Hz = 2.000 ms period */
 #define ARM_CLOCK_TICK_NS           250000UL    /* 250 us QNX kernel tick */
 #define ARM_DEFAULT_PORT            5555U
@@ -85,7 +84,6 @@
 #define ARM_REPLAY_HDR_MAGIC        0x52504C59U           /* "RPLY" */
 
 /* Client -> QNX wire flags */
-#define ARM_FLAG_STEP               0x0000U
 #define ARM_FLAG_INJECT_COLLISION   0x0001U
 #define ARM_FLAG_RESET_EPISODE      0x0002U
 #define ARM_FLAG_REQ_REPLAY         0x0004U
@@ -96,7 +94,6 @@
 #define ARM_STATUS_HALTED           0x0001U
 #define ARM_STATUS_SNAPSHOT_TRIG    0x0002U
 #define ARM_STATUS_COLLISION_EVENT  0x0004U
-#define ARM_STATUS_DEADLINE_MISSED  0x0008U
 #define ARM_STATUS_RECORDING_FILE   0x0010U
 
 /* Replay frame flags */
@@ -284,7 +281,6 @@ typedef struct arm_ctrl_ctx {
     _Atomic uint32_t    rec_cmd;
     _Atomic uint32_t    snapshot_done;
     _Atomic uint64_t    snapshot_latency_ns;
-    _Atomic uint64_t    snapshot_devctl_ns;
     _Atomic uint32_t    live_ratio_x1000;
     _Atomic uint64_t    episode_id;
 
@@ -1092,7 +1088,6 @@ static void recorder_trigger_snapshot(arm_ctrl_ctx_t *ctx, uint32_t last_seq)
     }
 
     uint64_t devctl_ns = (t1 > t0) ? (t1 - t0) : 1000ULL;
-    atomic_store_explicit(&ctx->snapshot_devctl_ns, devctl_ns, memory_order_release);
 
     if (rc == EOK) {
         /* Use authoritative server-side zero-copy CoW clone duration from
@@ -1372,7 +1367,6 @@ static void *recorder_thread(void *arg)
                 ctx->rec_snap_frame_count = 0U;
                 atomic_store_explicit(&ctx->snapshot_done, 0U, memory_order_release);
                 atomic_store_explicit(&ctx->snapshot_latency_ns, 0ULL, memory_order_release);
-                atomic_store_explicit(&ctx->snapshot_devctl_ns, 0ULL, memory_order_release);
                 atomic_store_explicit(&ctx->live_ratio_x1000, 1000U, memory_order_release);
                 memset(&ctx->rec_start_stats, 0, sizeof(ctx->rec_start_stats));
 
@@ -2078,7 +2072,7 @@ int main(int argc, char **argv)
         }
     }
 
-    /* Keep Thread 1 (Network Plant Bridge) at Priority 10 (below Priority-12
+    /* Keep Thread 1 (Network Plant Bridge) at Priority 10 (below Priority-16
      * Recorder & Priority-25 RT Control so bridge TCP traffic never preempts
      * DCMD_ZRAM_SNAPSHOT or the 500 Hz RT control loop). */
     struct sched_param bridge_sp;

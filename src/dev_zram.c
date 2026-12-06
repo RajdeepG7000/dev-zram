@@ -680,20 +680,17 @@ static int zram_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t 
         return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + sizeof(info));
     }
 
-    case DCMD_ZRAM_GET_STATS:
-    case (int)__DIOF(ZRAM_DCMD_CLASS, 0x40, uint64_t[23]): {
+    case DCMD_ZRAM_GET_STATS: {
         zram_trace_str(node, ZRAM_TRACE_EVT_DEVCTL, "zram devctl GET_STATS");
         zram_stats_t st;
         int rc = zram_store_get_stats(node->store, &st);
         if (rc != 0) {
             return rc;
         }
-        size_t out_sz = (dcmd == (int)DCMD_ZRAM_GET_STATS)
-                      ? sizeof(st) : (23U * sizeof(uint64_t));
         memset(&msg->o, 0, sizeof(msg->o));
-        msg->o.nbytes = out_sz;
-        memcpy(_DEVCTL_DATA(msg->o), &st, out_sz);
-        return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + out_sz);
+        msg->o.nbytes = sizeof(st);
+        memcpy(_DEVCTL_DATA(msg->o), &st, sizeof(st));
+        return _RESMGR_PTR(ctp, &msg->o, sizeof(msg->o) + sizeof(st));
     }
 
     case DCMD_ZRAM_RESET: {

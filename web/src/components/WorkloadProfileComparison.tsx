@@ -62,7 +62,6 @@ export const WorkloadProfileComparison: React.FC<WorkloadProfileComparisonProps>
   const maxima = useMemo(() => {
     let maxMbps = 1;
     let maxLatencyUs = 1;
-    let maxNonZeroRatio = 4;
 
     for (const p of profiles) {
       maxMbps = Math.max(maxMbps, p.write_mbps, p.read_mbps);
@@ -73,12 +72,9 @@ export const WorkloadProfileComparison: React.FC<WorkloadProfileComparisonProps>
         p.p50_read_us,
         p.p99_read_us
       );
-      if (p.stored_bytes > 0 && Number.isFinite(p.ratio)) {
-        maxNonZeroRatio = Math.max(maxNonZeroRatio, p.ratio);
-      }
     }
 
-    return { maxMbps, maxLatencyUs, maxNonZeroRatio };
+    return { maxMbps, maxLatencyUs };
   }, [profiles]);
 
   if (profiles.length === 0) {

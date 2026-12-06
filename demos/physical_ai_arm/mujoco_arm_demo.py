@@ -45,7 +45,7 @@ if ("--headless-verify" in sys.argv or "--render-mp4" in sys.argv) and "MUJOCO_G
 import mujoco
 import numpy as np
 
-# Wire protocol matching src/qnx_arm_rt_ctrl.c (little-endian IEEE-754)
+# Wire protocol matching tools/qnx_arm_rt_ctrl.c (little-endian IEEE-754)
 STATE_PKT = struct.Struct("<IId6d6dd")               # 120 bytes
 CMD_PKT = struct.Struct("<II6d6ddddd")               # 136 bytes
 REPLAY_HDR = struct.Struct("<10I7d8Q32s32s32s32s")   # 288 bytes
@@ -64,14 +64,10 @@ ARM_FLAG_STEP = 0x0000
 ARM_FLAG_INJECT_COLLISION = 0x0001
 ARM_FLAG_RESET_EPISODE = 0x0002
 ARM_FLAG_REQ_REPLAY = 0x0004
-ARM_FLAG_REQ_SUMMARY = 0x0008
 ARM_FLAG_SHUTDOWN_CONN = 0x0010
 
 ARM_STATUS_HALTED = 0x0001
 ARM_STATUS_SNAPSHOT_TRIG = 0x0002
-ARM_STATUS_COLLISION_EVENT = 0x0004
-ARM_STATUS_DEADLINE_MISSED = 0x0008
-ARM_STATUS_RECORDING_FILE = 0x0010
 
 REPLAY_FLAG_HALTED = 0x0001
 REPLAY_FLAG_SNAPSHOT_TRIG = 0x0002
@@ -88,7 +84,7 @@ JOINT_NAMES = [
     "joint6_wrist_yaw",
 ]
 
-# Initial pose & velocity matching compute_reference(0.0) in src/qnx_arm_rt_ctrl.c
+# Initial pose & velocity matching compute_reference(0.0) in tools/qnx_arm_rt_ctrl.c
 OMEGA_TRAJ = (2.0 * math.pi) / 4.0
 INITIAL_Q = np.array([0.0, 0.24, 0.22, 0.0, 0.16, 0.0], dtype=np.float64)
 INITIAL_DQ = np.array(
@@ -99,7 +95,6 @@ INITIAL_DQ = np.array(
 # Grounded motorized linear-rail safety-test hazard pylon geometry (rides twin rods at y=+0.068, z=0.0)
 PYLON_PARK_POS = np.array([0.79, 0.068, 0.0], dtype=np.float64)
 PYLON_HIT_POS = np.array([0.485, 0.068, 0.0], dtype=np.float64)
-OBSTACLE_PARK_POS = PYLON_PARK_POS  # backwards-compatible alias
 PYLON_SLIDE_DURATION_S = 0.55
 PYLON_ARRIVE_LEAD_S = 0.12
 
@@ -455,11 +450,6 @@ def _load_hud_fonts() -> dict[str, Any]:
         "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]
-    sans_reg = [
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-M.ttf",
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ]
     mono_bold = [
         "/usr/share/fonts/truetype/ubuntu/UbuntuMono-B.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
@@ -474,7 +464,6 @@ def _load_hud_fonts() -> dict[str, Any]:
         "badge": pick_font(sans_bold, 14),
         "card_label": pick_font(sans_bold, 13),
         "card_val": pick_font(mono_bold, 14),
-        "card_sub": pick_font(sans_reg, 12),
         "card_foot": pick_font(mono_reg, 11),
         "slate_pill": pick_font(sans_bold, 14),
         "slate_title": pick_font(sans_bold, 25),
@@ -806,8 +795,6 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
             "ext_torque_nm": 0.0,
             "jitter_us": float(meta["p50_jitter_us"]),
             "comp_ratio": float(meta["compression_ratio"]),
-            "snap_lat_us": float(meta["snapshot_latency_us"]),
-            "halt_lat_us": float(meta["collision_halt_latency_us"]),
         }
         for _ in range(slate_frames):
             sf = dict(last_live)
@@ -833,8 +820,6 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
                 "ext_torque_nm": float(rf["ext_torque_norm"]),
                 "jitter_us": float(meta["p50_jitter_us"]),
                 "comp_ratio": float(meta["compression_ratio"]),
-                "snap_lat_us": float(meta["snapshot_latency_us"]),
-                "halt_lat_us": float(meta["collision_halt_latency_us"]),
                 "replay_frame_idx": idx + 1,
                 "replay_frame_total": n_rep,
             })
@@ -912,9 +897,8 @@ def render_episode_mp4(mp4_path: Path, model: mujoco.MjModel,
 
 
 def run_headless_verify(args: argparse.Namespace, model: mujoco.MjModel, data: mujoco.MjData,
-                        obstacle_mocap_id: int, tcp_site_id: int, forearm_body_id: int,
+                        obstacle_mocap_id: int, tcp_site_id: int,
                         ee_mat_id: int, ros2_bridge: Ros2TelemetryBridge) -> int:
-    _ = forearm_body_id
     physics_dt = float(model.opt.timestep)          # 0.002 s (500 Hz physics)
     qnx_rt_hz = int(round(1.0 / physics_dt))        # 500 Hz inside QNX Thread 2
     plant_hz = int(args.plant_hz)                   # 100 Hz TCP network bridge (Thread 1)
@@ -1014,8 +998,6 @@ def run_headless_verify(args: argparse.Namespace, model: mujoco.MjModel, data: m
                         "ext_torque_nm": float(window_peak_ext),
                         "jitter_us": float(cmd["jitter_us"]),
                         "comp_ratio": float(cmd["compression_ratio"]),
-                        "snap_lat_us": float(cmd["snapshot_latency_us"]),
-                        "halt_lat_us": float(cmd["collision_halt_latency_us"]),
                     })
                     window_peak_ext = 0.0
                     next_video_t += video_dt
@@ -1205,9 +1187,8 @@ def run_headless_verify(args: argparse.Namespace, model: mujoco.MjModel, data: m
 
 
 def run_interactive_gui(args: argparse.Namespace, model: mujoco.MjModel, data: mujoco.MjData,
-                        obstacle_mocap_id: int, tcp_site_id: int, forearm_body_id: int,
+                        obstacle_mocap_id: int, tcp_site_id: int,
                         ee_mat_id: int, ros2_bridge: Ros2TelemetryBridge) -> int:
-    _ = forearm_body_id
     import mujoco.viewer
 
     physics_dt = float(model.opt.timestep)
@@ -1451,20 +1432,19 @@ def main() -> int:
     obstacle_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "obstacle_body")
     obstacle_mocap_id = int(model.body_mocapid[obstacle_body_id])
     tcp_site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "tcp_site")
-    forearm_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "link5_wrist_pitch")
     ee_mat_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_MATERIAL, "ee_led_mat")
 
-    if obstacle_mocap_id < 0 or tcp_site_id < 0 or forearm_body_id < 0:
-        raise RuntimeError("arm_6dof.xml missing expected obstacle_body, tcp_site, or link5_wrist_pitch")
+    if obstacle_mocap_id < 0 or tcp_site_id < 0:
+        raise RuntimeError("arm_6dof.xml missing expected obstacle_body or tcp_site")
 
     ros2_bridge = Ros2TelemetryBridge(args.ros2_udp_host, args.ros2_udp_port)
     try:
         if args.headless_verify or args.render_mp4:
             return run_headless_verify(
-                args, model, data, obstacle_mocap_id, tcp_site_id, forearm_body_id, ee_mat_id, ros2_bridge
+                args, model, data, obstacle_mocap_id, tcp_site_id, ee_mat_id, ros2_bridge
             )
         return run_interactive_gui(
-            args, model, data, obstacle_mocap_id, tcp_site_id, forearm_body_id, ee_mat_id, ros2_bridge
+            args, model, data, obstacle_mocap_id, tcp_site_id, ee_mat_id, ros2_bridge
         )
     finally:
         ros2_bridge.close()

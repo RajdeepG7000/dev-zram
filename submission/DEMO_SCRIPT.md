@@ -11,7 +11,7 @@
 
 | Beat | Timestamp | Duration | Words / Rate | Focus |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Problem** | `0:00 – 0:15` | `15s` | `32w` (`128 WPM`) | `21V-035` flash wear (Linux units) + QNX 8.0 has no swap |
+| **1. Problem** | `0:00 – 0:15` | `15s` | `32w` (`128 WPM`) | `21V-035` flash wear (Linux units) + QNX keeps all memory in physical RAM (no swap) |
 | **2. Live QNX Terminal Proof** | `0:15 – 0:55` | `40s` | `79w` (`119 WPM`) | `pidin`, `/dev/zram0*`, `procmgr_ability` in `slog2`, `/mnt/zram` `fs-qnx6` mount, `test-store-qnx` `6/6` PASS |
 | **3. Same-RAM Capacity & Cost** | `0:55 – 1:15` | `20s` | `42w` (`126 WPM`) | `16 MiB devb-ram` vs `16 MiB dev-zram`: `2.92x` / `1.70x`, up to `20%` throughput cost |
 | **4. `SIGKILL` Crash-Restart** | `1:15 – 1:30` | `15s` | `32w` (`128 WPM`) | `2x SIGKILL`, `22.26 ms` restart, `0` misses on Core 1 |
@@ -24,9 +24,9 @@
 
 ### Beat 1 — `0:00 – 0:15` (`15s`, `32 words` @ `128 WPM`) | Problem
 - **On Screen:**
-  - Black title card -> `README.md` "Why `dev-zram` Exists" section, highlighting the NHTSA `21V-035` link and the QNX SDP 8.0 On-Demand Paging discontinuation notice.
+  - Black title card -> `README.md` "Why `dev-zram` Exists" section, highlighting the NHTSA `21V-035` link and the note that QNX keeps all memory in physical RAM (there's no swap) while SDP 8.0 also discontinued on-demand paging for predictable timing.
 - **Voiceover:**
-  > *"Continuous logging wore out eMMC flash in 134,951 Teslas under recall 21V-035 — Linux units, not QNX. QNX OS 8.0 has no swap by design. Where do logs, traces, and crash dumps go?"*
+  > *"Continuous logging wore out eMMC flash in 134,951 Teslas under recall 21V-035 — Linux units, not QNX. QNX keeps all memory in physical RAM with no swap. Where do logs and traces go?"*
 
 ---
 

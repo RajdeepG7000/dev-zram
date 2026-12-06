@@ -1,5 +1,5 @@
 /*
- * zram_bench.c - QNX OS 8.0 Target Benchmark & Byte-Exact Integrity Suite v2
+ * tools/zram_bench.c - QNX OS 8.0 Target Benchmark & Byte-Exact Integrity Suite v2
  * for dev-zram (/dev/zram0 + /dev/zram0.snap + /dev/zram0.stats).
  *
  * Modes:
@@ -21,7 +21,7 @@
  */
 
 #ifndef __QNX__
-#error "zram_bench.c targets QNX OS 8.0 (__QNX__ required)."
+#error "tools/zram_bench.c targets QNX OS 8.0 (__QNX__ required)."
 #endif
 
 #include "zram_protocol.h"
@@ -1402,7 +1402,6 @@ static bool populate_composite_zstd_and_verify_snapshot(int fd,
         int prof = 1;
         if (p < 40U)        prof = 0;
         else if (p < 88U)   prof = 1;
-        else if (p < 112U)  prof = 2;
         else if (p < 184U)  prof = 2;
         else if (p < 240U)  prof = 5;
         else if (p < 256U)  prof = 4;

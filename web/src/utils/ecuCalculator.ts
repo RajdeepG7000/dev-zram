@@ -1,4 +1,4 @@
-import type { RealDataBenchReport, ZramWorkloadProfile } from '../types/zram.ts';
+import type { RealDataBenchReport } from '../types/zram.ts';
 
 export type RealWorkloadKey =
   | 'qnx_slog2'
@@ -203,8 +203,7 @@ export function computeEcuMemorySavings(
   weights: Partial<RealWorkloadWeights>,
   realData?: RealDataBenchReport,
   tier: CompressionTier = 'zstd',
-  includeZeros = false,
-  _legacyProfiles?: ZramWorkloadProfile[]
+  includeZeros = false
 ): EcuSavingsResult {
   const clampedTargetMb = Math.min(2048, Math.max(32, targetLogicalMb));
 

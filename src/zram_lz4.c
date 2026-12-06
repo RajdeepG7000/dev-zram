@@ -16,15 +16,6 @@
 
 #include <limits.h>
 
-size_t zram_lz4_compress_bound(size_t input_size)
-{
-    if (input_size > (size_t)LZ4_MAX_INPUT_SIZE) {
-        return 0U;
-    }
-    int bound = LZ4_compressBound((int)input_size);
-    return (bound > 0) ? (size_t)bound : 0U;
-}
-
 int zram_lz4_compress(const uint8_t *src, size_t src_len,
                       uint8_t *dst, size_t dst_cap)
 {

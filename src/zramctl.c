@@ -478,12 +478,6 @@ int main(int argc, char **argv)
             continue;
         }
 
-        if (strcmp(subcmd, "mem-limit") == 0 && !have_limit &&
-            parse_u64_size(arg, &limit_val) == 0) {
-            have_limit = true;
-            continue;
-        }
-
         fprintf(stderr, "zramctl: unexpected argument '%s'\n", arg);
         print_usage(argv[0]);
         return EXIT_FAILURE;

@@ -91,8 +91,7 @@ typedef struct zram_slab_page {
     uint32_t prev_idx;    /* Prev page in class partial list */
     uint8_t  cls;         /* 0..11 when active, 0xFF when on free_page_head */
     uint8_t  used_slots;
-    uint8_t  cap_slots;
-    uint8_t  pad;
+    uint16_t reserved;
 } zram_slab_page_t;
 
 /* Out-of-band immutable refcounted payload descriptor */
@@ -310,7 +309,6 @@ static zram_blob_t *zram_slab_alloc_locked(zram_store_t *store, uint8_t state,
 
         uint8_t cap = (uint8_t)(ZRAM_PAGE_SIZE / k_size_classes[cls]);
         pg->cls = cls;
-        pg->cap_slots = cap;
         pg->used_slots = 1U;
         pg->prev_idx = ZRAM_IDX_NONE;
         pg->next_idx = ZRAM_IDX_NONE;
@@ -376,7 +374,6 @@ static void zram_slab_free_locked(zram_store_t *store, zram_blob_t *b)
         }
         pg->cls = 0xFFU;
         pg->free_mask = 0U;
-        pg->cap_slots = 0U;
         pg->prev_idx = ZRAM_IDX_NONE;
         pg->next_idx = store->free_page_head;
         store->free_page_head = pg_idx;
