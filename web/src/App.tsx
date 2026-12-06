@@ -137,9 +137,10 @@ export function App() {
   const [pidIndex, setPidIndex] = useState<number>(0);
   const [driverRestarting, setDriverRestarting] = useState<boolean>(false);
   const [statusLine, setStatusLine] = useState<string>(
-    'Ready — click any 4 KiB page below to inspect its slab slot, or play the 6-second collision & SIGKILL sequence.'
+    'Ready — click any 4 KiB page below to inspect its slab slot, or press Play Guided Demo to step through collision & SIGKILL recovery.'
   );
   const [isAutoPlaying, setIsAutoPlaying] = useState<boolean>(false);
+  const [activeDemoStep, setActiveDemoStep] = useState<number>(0);
   const [workloadKey, setWorkloadKey] = useState<WorkloadKey>('slog2');
 
   const writeCursorRef = useRef<number>(24);
@@ -262,10 +263,14 @@ export function App() {
   };
 
   // Simulate `kill -9 <dev-zram>` user-space driver restart while Core-1 500 Hz stays green
-  const injectSigkill = (customNote?: string) => {
+  const injectSigkill = (customNote?: string, flashDurationMs = 1500) => {
     if (driverRestarting) return;
     setDriverRestarting(true);
-    setStatusLine('SIGKILL sent to Core-0 dev-zram process — Core-1 500 Hz RT loop continues uninterrupted...');
+    setStatusLine(
+      customNote
+        ? 'Step 4/4 · Sending SIGKILL (kill -9) to Core-0 dev-zram process — watch Core-1 500 Hz stay green with 0 misses…'
+        : 'SIGKILL sent to Core-0 dev-zram process — Core-1 500 Hz RT loop continues uninterrupted…'
+    );
     const t = window.setTimeout(() => {
       setDriverRestarting(false);
       setPidIndex((i) => i + 1);
@@ -290,13 +295,14 @@ export function App() {
         customNote ??
           `dev-zram respawned on new PID in ${crash.fault_injection.mean_restart_recovery_ms} ms (measured on QNX 8.0) — post-restart I/O verified, Core-1 missed 0 deadlines.`
       );
-    }, 560);
+    }, flashDurationMs);
     timersRef.current.push(t);
   };
 
   const resetSim = () => {
     clearTimers();
     setIsAutoPlaying(false);
+    setActiveDemoStep(0);
     setDriverRestarting(false);
     writeCursorRef.current = 24;
     setSnapGeneration(1);
@@ -306,40 +312,60 @@ export function App() {
   };
 
   const runCollisionScenario = () => {
+    if (isAutoPlaying) {
+      clearTimers();
+      setIsAutoPlaying(false);
+      setDriverRestarting(false);
+      setStatusLine((prev) => `${prev} (Paused — click Play Guided Demo to restart or use manual buttons above.)`);
+      return;
+    }
+
     clearTimers();
     setIsAutoPlaying(true);
+    setActiveDemoStep(1);
     setDriverRestarting(false);
     setPages(buildBlankPages());
     writeCursorRef.current = 0;
     setSelectedIdx(0);
-    setStatusLine('Step 1/4 · Core-1 500 Hz control loop streams telemetry frames into /dev/zram0...');
+    setStatusLine(
+      'Step 1/4 · Core-1 500 Hz control loop streams 4 KiB telemetry & slog2 pages into /dev/zram0 (stack LZ4, 0 malloc calls)…'
+    );
 
-    // t = 250ms & 1100ms: write bursts
     timersRef.current.push(
       window.setTimeout(() => {
-        writeBurst(12, 'Step 1/4 · 12 × 4 KiB telemetry & slog2 pages compressed into static slab classes.');
-      }, 250),
+        writeBurst(
+          12,
+          'Step 1/4 · Core-1 500 Hz loop streams 4 KiB telemetry & slog2 pages into /dev/zram0 — compressed into 12 static slab classes.'
+        );
+      }, 300),
       window.setTimeout(() => {
-        writeBurst(10, 'Step 1/4 · 22 × 4 KiB pages buffered in RAM (0 B flash wear, 0 malloc calls).');
-      }, 1250),
+        writeBurst(
+          10,
+          'Step 1/4 · 22 × 4 KiB pages buffered in RAM (0 B flash wear, 0 runtime malloc() calls).'
+        );
+      }, 2200),
       window.setTimeout(() => {
+        setActiveDemoStep(2);
         freezeSnapshot(
-          'Step 2/4 · Collision at t=3.99s! DCMD_ZRAM_SNAPSHOT freezes /dev/zram0.snap in 15 µs (ref=2, 0 B copied).'
+          'Step 2/4 · Collision at t=3.99s! DCMD_ZRAM_SNAPSHOT freezes /dev/zram0.snap in 15 µs — O(N) refcount bump, 0 bytes copied.'
         );
-      }, 2500),
+      }, 6500),
       window.setTimeout(() => {
+        setActiveDemoStep(3);
         triggerCowOverwrite(
-          'Step 3/4 · Post-collision writes fork Copy-on-Write slots (green) while snapshot preserves pre-collision slots (amber).'
+          'Step 3/4 · Post-collision writes fork Copy-on-Write slots (green) while /dev/zram0.snap preserves pre-collision bytes (amber).'
         );
-      }, 3950),
+      }, 12800),
       window.setTimeout(() => {
+        setActiveDemoStep(4);
         injectSigkill(
-          `Step 4/4 · Survived SIGKILL: dev-zram respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms while Core-1 500 Hz missed 0 deadlines.`
+          `Step 4/4 · Survived SIGKILL: dev-zram respawned on a new PID in ${crash.fault_injection.mean_restart_recovery_ms} ms while Core-1 500 Hz missed 0 deadlines.`,
+          2200
         );
-      }, 5400),
+      }, 19200),
       window.setTimeout(() => {
         setIsAutoPlaying(false);
-      }, 6250)
+      }, 21600)
     );
   };
 
@@ -527,15 +553,20 @@ export function App() {
               <button
                 type="button"
                 onClick={runCollisionScenario}
-                className="cursor-pointer rounded-md bg-[#10b981] px-3 py-1.5 font-mono text-xs font-semibold text-[#06281b] transition hover:bg-[#34d399]"
+                className={`cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                  isAutoPlaying
+                    ? 'border border-[#10b981] bg-[#0f2f24] text-[#6ee7b7] hover:bg-[#143d2f]'
+                    : 'bg-[#10b981] text-[#06281b] hover:bg-[#34d399]'
+                }`}
               >
-                {isAutoPlaying ? '↻ Playing Collision Demo…' : '▶ Play 6s Collision Demo'}
+                {isAutoPlaying ? '⏸ Pause Demo' : '▶ Play Guided Demo'}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   clearTimers();
                   setIsAutoPlaying(false);
+                  setActiveDemoStep(0);
                   writeBurst(8);
                 }}
                 className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2.5 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37]"
@@ -547,6 +578,7 @@ export function App() {
                 onClick={() => {
                   clearTimers();
                   setIsAutoPlaying(false);
+                  setActiveDemoStep(0);
                   freezeSnapshot();
                 }}
                 className="cursor-pointer rounded-md border border-[#785316] bg-[#2a2012] px-2.5 py-1.5 font-mono text-xs text-[#fbbf24] transition hover:border-[#b47b1c] hover:bg-[#362815]"
@@ -558,6 +590,7 @@ export function App() {
                 onClick={() => {
                   clearTimers();
                   setIsAutoPlaying(false);
+                  setActiveDemoStep(0);
                   triggerCowOverwrite();
                 }}
                 className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2.5 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37]"
@@ -569,6 +602,7 @@ export function App() {
                 onClick={() => {
                   clearTimers();
                   setIsAutoPlaying(false);
+                  setActiveDemoStep(0);
                   injectSigkill();
                 }}
                 className="cursor-pointer rounded-md border border-[#6e2727] bg-[#291517] px-2.5 py-1.5 font-mono text-xs text-[#fca5a5] transition hover:border-[#9e3838] hover:bg-[#361a1d]"
@@ -627,8 +661,26 @@ export function App() {
           </div>
 
           {/* Live Step Narration */}
-          <div className="border-b border-[#1e242d] bg-[#0e1116] px-4 py-2 font-mono text-xs text-[#b5becd] sm:px-5">
-            {statusLine}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1e242d] bg-[#0e1116] px-4 py-2.5 sm:px-5">
+            <span className="font-mono text-[12.5px] leading-relaxed text-[#e7eaf0]">
+              {statusLine}
+            </span>
+            {activeDemoStep > 0 && (
+              <div className="flex items-center gap-1.5" aria-label={`Step ${activeDemoStep} of 4`}>
+                {[1, 2, 3, 4].map((step) => (
+                  <span
+                    key={step}
+                    className={`h-1.5 w-4 rounded-full transition-colors ${
+                      step === activeDemoStep
+                        ? 'bg-[#10b981]'
+                        : step < activeDemoStep
+                          ? 'bg-[#10b981]/45'
+                          : 'bg-[#252c38]'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
           {/* 48-Page Visual 4 KiB Slab Matrix */}
