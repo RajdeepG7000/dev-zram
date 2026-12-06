@@ -519,27 +519,69 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-[940px] px-5 py-8 sm:py-10">
-        {/* Concise editorial intro */}
+        {/* Plain-language intro & what it is useful for */}
         <section className="mb-7">
           <h1 className="text-2xl font-bold tracking-tight text-[#111419] sm:text-[28px] sm:leading-[1.2]">
-            Pack <span className="text-[#047857]">2.92×</span> more QNX telemetry into fixed RAM—and survive{' '}
-            <code className="rounded bg-[#eae7de] px-1.5 py-0.5 text-[0.88em] font-semibold">
-              SIGKILL
-            </code>
-            .
+            Pack <span className="text-[#047857]">2.92×</span> more QNX logs &amp; telemetry into fixed RAM—with zero flash wear.
           </h1>
-          <p className="mt-2.5 max-w-[74ch] text-[15px] leading-relaxed text-[#4a505b]">
-            QNX OS 8.0 keeps all memory in physical RAM (no swap, no demand paging).{' '}
-            <code className="font-mono text-[13.5px] text-[#16181d]">dev-zram</code> runs as an
-            isolated user-space process exposing{' '}
-            <code className="font-mono text-[13.5px] text-[#16181d]">/dev/zram0</code> and{' '}
-            <code className="font-mono text-[13.5px] text-[#16181d]">/mnt/zram</code> (
-            <code className="font-mono text-[13.5px] text-[#16181d]">fs-qnx6.so</code>) over a
-            startup-allocated 12-class slab arena, with{' '}
-            <strong className="font-semibold text-[#16181d]">&lt; 50 µs</strong> Copy-on-Write
-            snapshots and <strong className="font-semibold text-[#16181d]">zero</strong> runtime{' '}
-            <code className="font-mono text-[13.5px] text-[#16181d]">malloc()</code> calls.
+          <p className="mt-2.5 max-w-[75ch] text-[15px] leading-relaxed text-[#434954]">
+            Cars, robots, and medical devices running QNX constantly record system logs, sensor
+            data, and crash traces. Writing that stream nonstop to flash storage wears out the chip,
+            while a normal RAM disk fills up quickly because embedded boards have small, fixed RAM
+            budgets (and QNX 8.0 has no swap or demand paging).{' '}
+            <strong className="font-semibold text-[#111419]">
+              <code className="font-mono text-[14px]">dev-zram</code> gives QNX a compressed RAM
+              drive
+            </strong>{' '}
+            (<code className="font-mono text-[13.5px] text-[#111419]">/dev/zram0</code> or mounted
+            at <code className="font-mono text-[13.5px] text-[#111419]">/mnt/zram</code>) so
+            devices can keep 2–3× more live data in memory and save flash for what matters.
           </p>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-[#dedbd2] bg-white p-3.5">
+              <div className="text-[13px] font-semibold text-[#111419]">
+                1. Stop wearing out flash
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#525866]">
+                Keep continuous <code className="font-mono">slog2</code> logs and diagnostics in
+                compressed RAM instead of burning through soldered eMMC chips (like the Linux MCUv1
+                flash wearout in{' '}
+                <a
+                  href="https://api.nhtsa.gov/recalls/campaignNumber?campaignNumber=21V035"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline decoration-[#b8b3a6] underline-offset-2 hover:text-[#111419]"
+                >
+                  NHTSA Recall 21V-035
+                </a>
+                ).
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[#dedbd2] bg-white p-3.5">
+              <div className="text-[13px] font-semibold text-[#111419]">
+                2. Black-box crash recorder
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#525866]">
+                Record high-rate robot or vehicle telemetry in a RAM loop; the instant a collision
+                or bug happens, freeze a snapshot (<code className="font-mono">/dev/zram0.snap</code>)
+                in <strong>&lt; 50 µs</strong> while live recording keeps running.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[#dedbd2] bg-white p-3.5">
+              <div className="text-[13px] font-semibold text-[#111419]">
+                3. Isolated from the kernel
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[#525866]">
+                Runs as a normal QNX user-space process with <strong>0</strong> runtime{' '}
+                <code className="font-mono">malloc()</code> calls. Even if force-killed (
+                <code className="font-mono">SIGKILL</code>), it restarts in <strong>~22 ms</strong>{' '}
+                without crashing the OS or real-time control loops.
+              </p>
+            </div>
+          </div>
         </section>
 
         {/* CENTERPIECE 1: Interactive 4 KiB Slab & Copy-on-Write Simulator */}
