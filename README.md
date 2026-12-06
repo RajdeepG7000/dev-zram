@@ -12,7 +12,9 @@
 
 *Example client: a simulated 6-DOF robot arm whose `500 Hz` QNX control loop records every frame into `/dev/zram0`; on collision, a CoW snapshot freezes the last `1,500` frames and replays them byte-exact from `/dev/zram0.snap`. (`720x405`, `12 FPS` excerpt of [`arm_demo_backup.mp4`](examples/real_qnx8_qemu/arm_demo_backup.mp4); still frame: [`hero_arm_preview.png`](docs/assets/hero_arm_preview.png).)*
 
-> **Official `claat` Codelab & Live Studio:** Open [`docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html`](docs/codelab-site/dev-zram-compressed-ram-resmgr/index.html) (source: [`docs/codelab/dev-zram-compressed-ram-resmgr.md`](docs/codelab/dev-zram-compressed-ram-resmgr.md); GitHub Pages CI via [`.github/workflows/pages.yml`](.github/workflows/pages.yml) publishes `/studio/` and `/codelab/`). Written in the official qnx/codelabs format, ready to contribute upstream.
+> **Live GitHub Pages — Studio & Official `claat` Codelab:**
+> - **Live Telemetry Studio:** <https://rajdeepg7000.github.io/dev-zram/studio/>
+> - **Step-by-Step QNX 8.0 Codelab:** <https://rajdeepg7000.github.io/dev-zram/codelab/> (source: [`docs/codelab/dev-zram-compressed-ram-resmgr.md`](docs/codelab/dev-zram-compressed-ram-resmgr.md) — *Written in the official qnx/codelabs format, ready to contribute upstream.*)
 
 ---
 

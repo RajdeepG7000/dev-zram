@@ -2,12 +2,12 @@
   "environment": "web",
   "format": "html",
   "prefix": "https://storage.googleapis.com",
-  "mainga": "",
-  "updated": "2026-12-06T16:10:49Z",
+  "mainga": "UA-49880327-14",
+  "updated": "2026-12-06T16:32:55Z",
   "id": "dev-zram-compressed-ram-resmgr",
   "duration": 52,
   "title": "Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0",
-  "authors": "dev-zram engineering team",
+  "authors": "Rajdeep Gadgil",
   "summary": "Build, cross-compile, sandbox, mount, and trace a zero-runtime-malloc compressed RAM block/storage resource manager on QNX OS 8.0 using liblz4, background libzstd compaction, Copy-on-Write snapshots, and fs-qnx6.",
   "source": "docs/codelab/dev-zram-compressed-ram-resmgr.md",
   "theme": "",
@@ -20,6 +20,6 @@
   "tags": [
     "intermediate"
   ],
-  "feedback": "https://github.com/qnx/codelabs/issues",
+  "feedback": "https://github.com/RajdeepG7000/dev-zram/issues",
   "url": "dev-zram-compressed-ram-resmgr"
 }

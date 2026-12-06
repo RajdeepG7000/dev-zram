@@ -7,8 +7,8 @@ platforms: QEMU (x86_64)
 published: 2026-12-05
 featured: false
 status: published
-authors: dev-zram engineering team
-feedback_link: https://github.com/qnx/codelabs/issues
+authors: Rajdeep Gadgil
+feedback_link: https://github.com/RajdeepG7000/dev-zram/issues
 
 # Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0
 
