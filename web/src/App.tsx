@@ -486,7 +486,7 @@ export function App() {
               rel="noreferrer"
               className="font-medium text-[#16181d] underline decoration-[#b8b3a6] underline-offset-4 hover:decoration-[#16181d]"
             >
-              GitHub Source (C11) ↗
+              GitHub ↗
             </a>
           </nav>
         </div>
