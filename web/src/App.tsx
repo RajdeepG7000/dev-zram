@@ -19,10 +19,10 @@ interface SimPage {
   index: number;
   kind: PayloadKind;
   liveSlabBytes: number;
-  liveGen: number;
   /** Non-null when `/dev/zram0.snap` holds a reference to this page */
   snapSlabBytes: number | null;
-  snapGen: number | null;
+  /** True when live & snapshot share the exact same physical slab slot (ref=2, 0 B copy) */
+  snapShared: boolean;
 }
 
 function snapToSlabClass(rawCompressed: number): number {
@@ -66,46 +66,39 @@ function buildInitialPages(): SimPage[] {
     index,
     kind: 'empty',
     liveSlabBytes: 0,
-    liveGen: 0,
     snapSlabBytes: null,
-    snapGen: null,
+    snapShared: false,
   }));
 
-  // Seed 24 active pages: 15 live-only, 5 shared snapshot (ref=2), 4 CoW-forked (snap + new live)
+  // Seed 24 active pages: 4 CoW-forked (snap + new live), 6 shared snapshot (ref=2), 14 live-only
   for (let i = 0; i < 24; i++) {
     const prof = PAYLOAD_PROFILES[i % PAYLOAD_PROFILES.length];
     const slab = prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes);
     if (i < 4) {
-      // CoW forked: snapshot keeps Gen 1, live moved to Gen 2
       const nextProf = PAYLOAD_PROFILES[(i + 2) % (PAYLOAD_PROFILES.length - 1)];
       const liveSlab = nextProf.kind === 'zero' ? 512 : snapToSlabClass(nextProf.rawBytes);
       pages[i] = {
         index: i,
         kind: nextProf.kind === 'zero' ? 'slog2' : nextProf.kind,
         liveSlabBytes: liveSlab,
-        liveGen: 2,
         snapSlabBytes: slab === 0 ? 768 : slab,
-        snapGen: 1,
+        snapShared: false,
       };
     } else if (i < 10) {
-      // Frozen in snapshot (ref=2, zero extra bytes!)
       pages[i] = {
         index: i,
         kind: prof.kind,
         liveSlabBytes: slab,
-        liveGen: 1,
         snapSlabBytes: slab,
-        snapGen: 1,
+        snapShared: true,
       };
     } else {
-      // Live compressed page
       pages[i] = {
         index: i,
         kind: prof.kind,
         liveSlabBytes: slab,
-        liveGen: 1,
         snapSlabBytes: null,
-        snapGen: null,
+        snapShared: false,
       };
     }
   }
@@ -118,9 +111,8 @@ function buildBlankPages(): SimPage[] {
     index,
     kind: 'empty',
     liveSlabBytes: 0,
-    liveGen: 0,
     snapSlabBytes: null,
-    snapGen: null,
+    snapShared: false,
   }));
 }
 
@@ -133,9 +125,9 @@ export function App() {
 
   const [pages, setPages] = useState<SimPage[]>(() => buildInitialPages());
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
-  const [snapGeneration, setSnapGeneration] = useState<number>(1);
   const [pidIndex, setPidIndex] = useState<number>(0);
   const [driverRestarting, setDriverRestarting] = useState<boolean>(false);
+  const [killedPid, setKilledPid] = useState<number>(MEASURED_PIDS[0]);
   const [statusLine, setStatusLine] = useState<string>(
     'Ready — click any 4 KiB page below to inspect its slab slot, or press Play Guided Demo to step through collision & SIGKILL recovery.'
   );
@@ -144,6 +136,9 @@ export function App() {
   const [workloadKey, setWorkloadKey] = useState<WorkloadKey>('slog2');
 
   const writeCursorRef = useRef<number>(24);
+  const snapGenRef = useRef<number>(1);
+  const pidIndexRef = useRef<number>(0);
+  const restartingRef = useRef<boolean>(false);
   const timersRef = useRef<number[]>([]);
 
   const clearTimers = () => {
@@ -160,29 +155,31 @@ export function App() {
     return /\/studio(\/|$)/.test(window.location.pathname) ? '../codelab/' : './codelab/';
   }, []);
 
-  // Write 8 pages at the rolling cursor
+  // Write pages at the rolling cursor
   const writeBurst = (count = 8, customNote?: string) => {
+    const start = writeCursorRef.current % GRID_PAGES;
+    const genSeed = snapGenRef.current;
+    writeCursorRef.current = (start + count) % GRID_PAGES;
+
     setPages((prev) => {
       const next = [...prev];
-      let start = writeCursorRef.current % GRID_PAGES;
       for (let k = 0; k < count; k++) {
         const idx = (start + k) % GRID_PAGES;
-        const prof = PAYLOAD_PROFILES[(idx + k + snapGeneration) % PAYLOAD_PROFILES.length];
+        const prof = PAYLOAD_PROFILES[(idx + k + genSeed) % PAYLOAD_PROFILES.length];
         const newSlab = prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes);
         const cur = next[idx];
         next[idx] = {
           index: idx,
           kind: prof.kind,
           liveSlabBytes: newSlab,
-          liveGen: cur.liveGen + 1,
-          // If this page was snapshotted, Copy-on-Write preserves snapSlabBytes untouched!
+          // If this page was in `/dev/zram0.snap`, Copy-on-Write keeps snapSlabBytes intact & unshares it!
           snapSlabBytes: cur.snapSlabBytes,
-          snapGen: cur.snapGen,
+          snapShared: false,
         };
       }
-      writeCursorRef.current = (start + count) % GRID_PAGES;
       return next;
     });
+
     if (customNote) {
       setStatusLine(customNote);
     } else {
@@ -192,18 +189,18 @@ export function App() {
     }
   };
 
-  // O(N) refcount bump: freeze all live pages into /dev/zram0.snap
+  // O(N) refcount bump: freeze all live pages into /dev/zram0.snap (0 bytes copied!)
   const freezeSnapshot = (customNote?: string) => {
-    const nextGen = snapGeneration + 1;
-    setSnapGeneration(nextGen);
+    snapGenRef.current += 1;
+    const nextGen = snapGenRef.current;
     setPages((prev) =>
       prev.map((p) =>
         p.kind === 'empty'
-          ? { ...p, snapSlabBytes: null, snapGen: null }
+          ? { ...p, snapSlabBytes: null, snapShared: false }
           : {
               ...p,
               snapSlabBytes: p.liveSlabBytes,
-              snapGen: nextGen,
+              snapShared: true,
             }
       )
     );
@@ -213,15 +210,14 @@ export function App() {
     );
   };
 
-  // Overwrite 6 currently-snapshotted pages to trigger visible CoW forks
+  // Overwrite 6 currently-shared snapshot pages to trigger visible Copy-on-Write forks
   const triggerCowOverwrite = (customNote?: string) => {
-    let firstForked = -1;
     setPages((prev) => {
       const next = [...prev];
       let forked = 0;
       for (let i = 0; i < next.length && forked < 6; i++) {
         const p = next[i];
-        if (p.snapSlabBytes !== null && p.snapGen === p.liveGen) {
+        if (p.snapSlabBytes !== null && p.snapShared) {
           const altProf = PAYLOAD_PROFILES[(i + 1) % (PAYLOAD_PROFILES.length - 1)];
           const altKind = altProf.kind === 'zero' ? 'slog2' : altProf.kind;
           const altSlab = altProf.kind === 'zero' ? 768 : snapToSlabClass(altProf.rawBytes);
@@ -229,71 +225,76 @@ export function App() {
             ...p,
             kind: altKind,
             liveSlabBytes: altSlab,
-            liveGen: p.liveGen + 1,
+            snapShared: false,
           };
-          if (firstForked === -1) firstForked = i;
           forked++;
         }
       }
-      // If none were shared yet, snapshot active pages first and fork up to 4
+      // If the user clicked Overwrite (CoW) before taking a snapshot, freeze & fork up to 6 active pages
       if (forked === 0) {
-        for (let i = 0; i < next.length && forked < 4; i++) {
+        for (let i = 0; i < next.length && forked < 6; i++) {
           if (next[i].kind !== 'empty') {
-            const origSlab = next[i].liveSlabBytes;
+            const origSlab = next[i].liveSlabBytes === 0 ? 512 : next[i].liveSlabBytes;
             next[i] = {
               ...next[i],
               kind: 'trace',
               liveSlabBytes: 1536,
-              liveGen: next[i].liveGen + 1,
               snapSlabBytes: origSlab,
-              snapGen: Math.max(1, snapGeneration),
+              snapShared: false,
             };
-            if (firstForked === -1) firstForked = i;
             forked++;
           }
         }
       }
       return next;
     });
-    if (firstForked >= 0) setSelectedIdx(firstForked);
+    setSelectedIdx(0);
     setStatusLine(
       customNote ??
-        'Copy-on-Write fault: /dev/zram0 allocated fresh slab slots for live writes while /dev/zram0.snap kept original pre-collision bytes.'
+        'Copy-on-Write fault: /dev/zram0 allocated fresh slab slots (green) while /dev/zram0.snap kept pre-collision bytes (amber).'
     );
   };
 
-  // Simulate `kill -9 <dev-zram>` user-space driver restart while Core-1 500 Hz stays green
-  const injectSigkill = (customNote?: string, flashDurationMs = 1500) => {
-    if (driverRestarting) return;
+  // Simulate `kill -9 <dev-zram>` user-space driver termination & clean respawn while Core-1 500 Hz stays green
+  const injectSigkill = (customNote?: string, flashDurationMs = 1700) => {
+    if (restartingRef.current) return;
+    restartingRef.current = true;
+    const oldPid = MEASURED_PIDS[pidIndexRef.current % MEASURED_PIDS.length];
+    setKilledPid(oldPid);
     setDriverRestarting(true);
+    // Immediately tear down the killed user-space process's in-RAM arena
+    setPages(buildBlankPages());
+    setSelectedIdx(0);
     setStatusLine(
       customNote
-        ? 'Step 4/4 · Sending SIGKILL (kill -9) to Core-0 dev-zram process — watch Core-1 500 Hz stay green with 0 misses…'
-        : 'SIGKILL sent to Core-0 dev-zram process — Core-1 500 Hz RT loop continues uninterrupted…'
+        ? `Step 4/4 · SIGKILL terminated dev-zram (PID ${oldPid}) — Core-1 500 Hz RT loop keeps running with 0 missed deadlines…`
+        : `SIGKILL terminated dev-zram (PID ${oldPid}) — procnto respawning driver while Core-1 500 Hz loop runs uninterrupted…`
     );
+
     const t = window.setTimeout(() => {
+      restartingRef.current = false;
       setDriverRestarting(false);
-      setPidIndex((i) => i + 1);
-      writeCursorRef.current = 8;
-      setPages(() => {
-        const fresh = buildBlankPages();
-        for (let i = 0; i < 8; i++) {
-          const prof = PAYLOAD_PROFILES[i % PAYLOAD_PROFILES.length];
-          fresh[i] = {
-            index: i,
-            kind: prof.kind,
-            liveSlabBytes: prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes),
-            liveGen: 1,
-            snapSlabBytes: null,
-            snapGen: null,
-          };
-        }
-        return fresh;
-      });
+      pidIndexRef.current += 1;
+      setPidIndex(pidIndexRef.current);
+      const newPid = MEASURED_PIDS[pidIndexRef.current % MEASURED_PIDS.length];
+
+      writeCursorRef.current = 12;
+      const fresh = buildBlankPages();
+      for (let i = 0; i < 12; i++) {
+        const prof = PAYLOAD_PROFILES[i % PAYLOAD_PROFILES.length];
+        fresh[i] = {
+          index: i,
+          kind: prof.kind,
+          liveSlabBytes: prof.kind === 'zero' ? 0 : snapToSlabClass(prof.rawBytes),
+          snapSlabBytes: null,
+          snapShared: false,
+        };
+      }
+      setPages(fresh);
       setSelectedIdx(0);
       setStatusLine(
         customNote ??
-          `dev-zram respawned on new PID in ${crash.fault_injection.mean_restart_recovery_ms} ms (measured on QNX 8.0) — post-restart I/O verified, Core-1 missed 0 deadlines.`
+          `Survived SIGKILL: new dev-zram PID ${newPid} respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms (measured on QNX 8.0) and resumed writes — Core-1 missed 0 deadlines.`
       );
     }, flashDurationMs);
     timersRef.current.push(t);
@@ -303,9 +304,10 @@ export function App() {
     clearTimers();
     setIsAutoPlaying(false);
     setActiveDemoStep(0);
+    restartingRef.current = false;
     setDriverRestarting(false);
     writeCursorRef.current = 24;
-    setSnapGeneration(1);
+    snapGenRef.current = 1;
     setPages(buildInitialPages());
     setSelectedIdx(0);
     setStatusLine('Reset to initial 24-page mixed QNX telemetry + CoW snapshot state.');
@@ -315,6 +317,7 @@ export function App() {
     if (isAutoPlaying) {
       clearTimers();
       setIsAutoPlaying(false);
+      restartingRef.current = false;
       setDriverRestarting(false);
       setStatusLine((prev) => `${prev} (Paused — click Play Guided Demo to restart or use manual buttons above.)`);
       return;
@@ -323,6 +326,7 @@ export function App() {
     clearTimers();
     setIsAutoPlaying(true);
     setActiveDemoStep(1);
+    restartingRef.current = false;
     setDriverRestarting(false);
     setPages(buildBlankPages());
     writeCursorRef.current = 0;
@@ -358,14 +362,15 @@ export function App() {
       }, 12800),
       window.setTimeout(() => {
         setActiveDemoStep(4);
+        const nextPid = MEASURED_PIDS[(pidIndexRef.current + 1) % MEASURED_PIDS.length];
         injectSigkill(
-          `Step 4/4 · Survived SIGKILL: dev-zram respawned on a new PID in ${crash.fault_injection.mean_restart_recovery_ms} ms while Core-1 500 Hz missed 0 deadlines.`,
-          2200
+          `Step 4/4 · Survived SIGKILL: new PID ${nextPid} respawned in ${crash.fault_injection.mean_restart_recovery_ms} ms and resumed fresh writes — Core-1 500 Hz missed 0 deadlines.`,
+          2100
         );
       }, 19200),
       window.setTimeout(() => {
         setIsAutoPlaying(false);
-      }, 21600)
+      }, 21500)
     );
   };
 
@@ -384,7 +389,7 @@ export function App() {
         physicalSlabBytes += p.liveSlabBytes;
       }
       if (hasSnap) {
-        if (hasLive && p.snapGen === p.liveGen) {
+        if (hasLive && p.snapShared) {
           // Shared ref=2: snapshot points to the exact same physical slot (0 extra bytes!)
           sharedSnapPages++;
         } else {
@@ -609,6 +614,8 @@ export function App() {
                   clearTimers();
                   setIsAutoPlaying(false);
                   setActiveDemoStep(0);
+                  restartingRef.current = false;
+                  setDriverRestarting(false);
                   writeBurst(8);
                 }}
                 className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2.5 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37]"
@@ -621,6 +628,8 @@ export function App() {
                   clearTimers();
                   setIsAutoPlaying(false);
                   setActiveDemoStep(0);
+                  restartingRef.current = false;
+                  setDriverRestarting(false);
                   freezeSnapshot();
                 }}
                 className="cursor-pointer rounded-md border border-[#785316] bg-[#2a2012] px-2.5 py-1.5 font-mono text-xs text-[#fbbf24] transition hover:border-[#b47b1c] hover:bg-[#362815]"
@@ -633,6 +642,8 @@ export function App() {
                   clearTimers();
                   setIsAutoPlaying(false);
                   setActiveDemoStep(0);
+                  restartingRef.current = false;
+                  setDriverRestarting(false);
                   triggerCowOverwrite();
                 }}
                 className="cursor-pointer rounded-md border border-[#2f3744] bg-[#1d222b] px-2.5 py-1.5 font-mono text-xs text-[#e7eaf0] transition hover:border-[#495568] hover:bg-[#252c37]"
@@ -645,6 +656,8 @@ export function App() {
                   clearTimers();
                   setIsAutoPlaying(false);
                   setActiveDemoStep(0);
+                  restartingRef.current = false;
+                  setDriverRestarting(false);
                   injectSigkill();
                 }}
                 className="cursor-pointer rounded-md border border-[#6e2727] bg-[#291517] px-2.5 py-1.5 font-mono text-xs text-[#fca5a5] transition hover:border-[#9e3838] hover:bg-[#361a1d]"
@@ -754,14 +767,28 @@ export function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8 md:grid-cols-12">
-              {pages.map((p) => {
-                const isSelected = p.index === selectedIdx;
-                const isEmpty = p.kind === 'empty';
-                const isZero = p.kind === 'zero';
-                const hasSnap = p.snapSlabBytes !== null;
-                const isSharedSnap = hasSnap && !isEmpty && p.snapGen === p.liveGen;
-                const isCowForked = hasSnap && (isEmpty || p.snapGen !== p.liveGen);
+            <div className="relative">
+              {driverRestarting && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-md border border-[#991b1b]/80 bg-[#111419]/85 p-3 text-center backdrop-blur-[1px]">
+                  <div className="font-mono text-xs text-[#fecaca]">
+                    <div className="font-semibold text-[#f87171]">
+                      PID {killedPid} terminated (SIGKILL) — user-space arena torn down
+                    </div>
+                    <div className="mt-1 text-[11px] text-[#cbd5e1]">
+                      Respawning fresh <code className="font-mono">dev-zram</code> process ({crash.fault_injection.mean_restart_recovery_ms} ms on QNX 8.0) · Core-1 500 Hz loop: <span className="text-[#34d399]">0 misses</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8 md:grid-cols-12">
+                {pages.map((p) => {
+                  const isSelected = p.index === selectedIdx;
+                  const isEmpty = p.kind === 'empty';
+                  const isZero = p.kind === 'zero';
+                  const hasSnap = p.snapSlabBytes !== null;
+                  const isSharedSnap = hasSnap && !isEmpty && p.snapShared;
+                  const isCowForked = hasSnap && !p.snapShared;
 
                 const livePct = isEmpty || isZero ? 0 : Math.max(12, Math.round((p.liveSlabBytes / PAGE_BYTES) * 100));
                 const snapPct =
@@ -835,6 +862,7 @@ export function App() {
                   </button>
                 );
               })}
+              </div>
             </div>
 
             {/* Selected Cell 1-Line Inspector + Live Slab Density Meter */}
@@ -847,8 +875,7 @@ export function App() {
                 <div className="mt-0.5 text-xs text-[#e7eaf0]">
                   {selectedPage.kind === 'empty' && selectedPage.snapSlabBytes === null ? (
                     <span>Unallocated 4,096 B page — 0 slab bytes used.</span>
-                  ) : selectedPage.snapSlabBytes !== null &&
-                    selectedPage.snapGen !== selectedPage.liveGen ? (
+                  ) : selectedPage.snapSlabBytes !== null && !selectedPage.snapShared ? (
                     <span>
                       <strong className="text-[#fbbf24]">CoW Forked:</strong>{' '}
                       <code>/dev/zram0.snap</code> preserves pre-overwrite slot (
