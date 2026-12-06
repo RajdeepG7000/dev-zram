@@ -1,19 +1,4 @@
-import React, { useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  Calculator,
-  CheckCircle2,
-  Cpu,
-  Database,
-  Grid,
-  HardDrive,
-  LayoutGrid,
-  Scale,
-  Server,
-  ShieldCheck,
-  TerminalSquare,
-  Zap,
-} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import bundledRealDataJson from './data/real_qnx8_real_data_report.json';
 import bundledReportJson from './data/real_qnx8_zram_report.json';
 import bundledPhysicalAiJson from './data/real_qnx8_physical_ai_report.json';
@@ -52,22 +37,26 @@ import { EcuMemoryCalculator } from './components/EcuMemoryCalculator.tsx';
 import { ReportDropLoader } from './components/ReportDropLoader.tsx';
 
 type StudioView =
-  | 'all'
+  | 'overview'
   | 'real-data'
-  | 'baseline-crash'
   | 'rt-isolation'
   | 'heatmap'
   | 'physical-ai'
-  | 'ecu-calc';
+  | 'ecu-calc'
+  | 'synthetic'
+  | 'load'
+  | 'all';
 
-const STUDIO_TABS: { id: StudioView; label: string; icon: React.ReactNode }[] = [
-  { id: 'all', label: 'All Views', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-  { id: 'real-data', label: 'Real-Data', icon: <Database className="w-3.5 h-3.5" /> },
-  { id: 'baseline-crash', label: 'Baseline & Crash Proof', icon: <Scale className="w-3.5 h-3.5" /> },
-  { id: 'rt-isolation', label: 'A/B RT Isolation', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
-  { id: 'heatmap', label: '4 KiB Heatmap', icon: <Grid className="w-3.5 h-3.5" /> },
-  { id: 'physical-ai', label: 'Physical AI Replay', icon: <Zap className="w-3.5 h-3.5" /> },
-  { id: 'ecu-calc', label: 'ECU Calculator', icon: <Calculator className="w-3.5 h-3.5" /> },
+const STUDIO_TABS: { id: StudioView; label: string; keyHint: string }[] = [
+  { id: 'overview', label: 'Baseline & Crash Proof', keyHint: '1' },
+  { id: 'real-data', label: 'Real-Data Corpus', keyHint: '2' },
+  { id: 'rt-isolation', label: 'RT Core Isolation', keyHint: '3' },
+  { id: 'heatmap', label: '4 KiB Page Map', keyHint: '4' },
+  { id: 'physical-ai', label: 'Arm Flight Recorder', keyHint: '5' },
+  { id: 'ecu-calc', label: 'DRAM Sizing', keyHint: '6' },
+  { id: 'synthetic', label: 'Stress Suite', keyHint: '7' },
+  { id: 'load', label: 'Import / Export', keyHint: '8' },
+  { id: 'all', label: 'Full Report', keyHint: '9' },
 ];
 
 export const App: React.FC = () => {
@@ -96,10 +85,6 @@ export const App: React.FC = () => {
     );
   }, []);
 
-  const [activeView, setActiveView] = useState<StudioView>('all');
-  const [customRealData, setCustomRealData] = useState<ParsedRealDataDataset | null>(null);
-  const [customDataset, setCustomDataset] = useState<ParsedZramDataset | null>(null);
-  const [customPhysicalAi, setCustomPhysicalAi] = useState<ParsedPhysicalAiDataset | null>(null);
   const defaultBaseline = useMemo<ParsedBaselineDataset>(() => {
     return parseBaselineVsDevbRamReport(
       JSON.stringify(bundledBaselineJson),
@@ -114,9 +99,27 @@ export const App: React.FC = () => {
     );
   }, []);
 
+  const [activeView, setActiveView] = useState<StudioView>('overview');
+  const [customRealData, setCustomRealData] = useState<ParsedRealDataDataset | null>(null);
+  const [customDataset, setCustomDataset] = useState<ParsedZramDataset | null>(null);
+  const [customPhysicalAi, setCustomPhysicalAi] = useState<ParsedPhysicalAiDataset | null>(null);
   const [customRtIsolation, setCustomRtIsolation] = useState<ParsedRtIsolationDataset | null>(null);
   const [customBaseline, setCustomBaseline] = useState<ParsedBaselineDataset | null>(null);
   const [customCrash, setCustomCrash] = useState<ParsedCrashIsolationDataset | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const found = STUDIO_TABS.find((t) => t.keyHint === e.key);
+      if (found) {
+        setActiveView(found.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const activeRealData = customRealData ?? defaultRealData;
   const activeDataset = customDataset ?? defaultDataset;
@@ -129,28 +132,42 @@ export const App: React.FC = () => {
   const anyPlaceholder =
     activeRealData.isPlaceholder || activeDataset.isPlaceholder || activePhysicalAi.isPlaceholder;
 
+  const isCustomLoaded =
+    customRealData !== null ||
+    customDataset !== null ||
+    customPhysicalAi !== null ||
+    customRtIsolation !== null ||
+    customBaseline !== null ||
+    customCrash !== null;
+
   const handleLoadRawText = (rawText: string, sourceName: string) => {
     if (isRealDataReportJson(rawText)) {
       setCustomRealData(parseRealDataReport(rawText, sourceName));
+      setActiveView('real-data');
       return;
     }
     if (isBaselineVsDevbRamReportJson(rawText)) {
       setCustomBaseline(parseBaselineVsDevbRamReport(rawText, sourceName));
+      setActiveView('overview');
       return;
     }
     if (isCrashIsolationReportJson(rawText)) {
       setCustomCrash(parseCrashIsolationReport(rawText, sourceName));
+      setActiveView('overview');
       return;
     }
     if (isRtIsolationReportJson(rawText)) {
       setCustomRtIsolation(parseRtIsolationReport(rawText, sourceName));
+      setActiveView('rt-isolation');
       return;
     }
     if (isPhysicalAiReportJson(rawText)) {
       setCustomPhysicalAi(parsePhysicalAiReport(rawText, sourceName));
+      setActiveView('physical-ai');
       return;
     }
     setCustomDataset(parseZramInput(rawText, sourceName));
+    setActiveView('heatmap');
   };
 
   const handleResetAll = () => {
@@ -162,72 +179,53 @@ export const App: React.FC = () => {
     setCustomCrash(null);
   };
 
-  const showSection = (view: Exclude<StudioView, 'all'>) =>
-    activeView === 'all' || activeView === view;
+  const show = (view: Exclude<StudioView, 'all'>) => activeView === 'all' || activeView === view;
 
   return (
-    <div className="min-h-screen bg-[#060a12] text-slate-100 flex flex-col">
-      {/* Sticky Top Systems Engineering Header + View Switcher */}
-      <header className="border-b border-slate-800/90 bg-[#090f1d]/95 backdrop-blur sticky top-0 z-30">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3 pb-2.5 space-y-2.5">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0">
-                <HardDrive className="w-5 h-5 text-emerald-400" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-lg font-bold tracking-tight text-white">
-                    dev-zram Studio · QNX SDP 8.0
-                  </h1>
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
-                    Measured on QNX 8.0 QEMU + KVM
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  User-space compressed RAM block Resource Manager (
-                  <code className="text-slate-200">{report.target.device}</code> ·{' '}
-                  <code className="text-emerald-300">/mnt/zram</code> ·{' '}
-                  <code className="text-violet-300">/dev/zram0.snap</code>) keeping compression off the kernel page-fault path
-                </p>
-              </div>
+    <div className="min-h-screen bg-[#0c0e11] text-[#e6e9ef] flex flex-col">
+      {/* Top Instrument Header */}
+      <header className="border-b border-[#22262e] bg-[#121519] sticky top-0 z-30">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
+          <div className="py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 border-b border-[#22262e]">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="font-mono text-sm font-semibold tracking-tight text-[#e6e9ef]">
+                dev-zram
+              </span>
+              <span className="text-xs text-[#9aa2b1]">
+                User-space compressed RAM disk &amp; CoW snapshot inspector
+              </span>
+              <span className="text-[11px] font-mono text-[#68707e]">
+                [{report.target.sysname} {report.target.release} {report.target.machine} · QEMU + KVM]
+              </span>
             </div>
 
-            {/* Target Hardware & OS Provenance Pills */}
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-200">
-                <Server className="w-3.5 h-3.5 text-sky-400" />
-                {report.target.sysname} {report.target.release}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-[#9aa2b1]">
+              <span>
+                node <strong className="text-[#e6e9ef] font-medium">{report.target.device}</strong>
               </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-200">
-                <Cpu className="w-3.5 h-3.5 text-violet-400" />
-                {report.target.machine}
+              <span>
+                fs <strong className="text-[#e6e9ef] font-medium">/mnt/zram (qnx6)</strong>
               </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-emerald-300">
-                <TerminalSquare className="w-3.5 h-3.5 text-emerald-400" />
-                {report.target.device}
+              <span>
+                snap <strong className="text-[#e6e9ef] font-medium">/dev/zram0.snap</strong>
               </span>
-
-              {anyPlaceholder ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                  AWAITING REAL-DATA CAPTURE
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-semibold">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  VERIFIED QNX 8.0 CAPTURE
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1.5 text-[#e6e9ef]">
+                <span
+                  className={`w-1.5 h-1.5 inline-block ${
+                    anyPlaceholder ? 'bg-[#e0a458]' : 'bg-[#2bd48f]'
+                  }`}
+                />
+                {anyPlaceholder ? 'preview fixture' : 'live capture verified'}
+              </span>
             </div>
           </div>
 
-          {/* Sticky Studio View Switcher Bar */}
+          {/* Flush Underline Navigation Tabs */}
           <nav
-            aria-label="Studio View Switcher"
-            className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/75"
+            aria-label="Inspector views"
+            className="flex items-center justify-between gap-3 overflow-x-auto"
           >
-            <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+            <div className="flex items-center gap-0.5 text-xs">
               {STUDIO_TABS.map((tab) => {
                 const isActive = activeView === tab.id;
                 return (
@@ -235,93 +233,89 @@ export const App: React.FC = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveView(tab.id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition cursor-pointer ${
+                    className={`px-3 py-2 border-b-2 whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
                       isActive
-                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60 font-semibold'
-                        : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:border-slate-600 hover:text-slate-200'
+                        ? 'border-[#2bd48f] text-[#e6e9ef] font-medium bg-[#181c22]/60'
+                        : 'border-transparent text-[#9aa2b1] hover:text-[#e6e9ef] hover:bg-[#181c22]/30'
                     }`}
                   >
-                    {tab.icon}
                     <span>{tab.label}</span>
+                    <span className="text-[10px] font-mono text-[#68707e] hidden sm:inline">
+                      {tab.keyHint}
+                    </span>
                   </button>
                 );
               })}
             </div>
-            <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              QNX {report.target.release} · {report.target.version} · runtime_malloc=0
-            </span>
+
+            {isCustomLoaded && (
+              <button
+                type="button"
+                onClick={handleResetAll}
+                className="text-[11px] font-mono text-[#e0a458] hover:underline shrink-0 cursor-pointer py-1"
+              >
+                Reset custom data
+              </button>
+            )}
           </nav>
         </div>
       </header>
 
-      {/* Main Engineering Console */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+      {/* Main Workbench */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
         {anyPlaceholder && (
-          <div className="rounded-xl border border-amber-500/45 bg-amber-950/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-amber-200">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>
-                <strong>Preview Telemetry Active:</strong> Awaiting live QNX 8.0 QEMU + KVM capture.
-              </span>
-            </div>
-            <span className="text-amber-300/80">{activeRealData.report.environment_label}</span>
+          <div className="border border-[#e0a458]/50 bg-[#121519] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#e0a458]">
+            <span>Preview fixture loaded: awaiting QNX 8.0 QEMU + KVM capture.</span>
+            <span>{activeRealData.report.environment_label}</span>
           </div>
         )}
 
-        {/* KPI Summary Strip (shown in All, Real-Data, RT Isolation, and Heatmap views) */}
-        {(activeView === 'all' ||
-          activeView === 'real-data' ||
-          activeView === 'baseline-crash' ||
-          activeView === 'rt-isolation' ||
-          activeView === 'heatmap') && <KpiSummaryStrip summary={report.summary} />}
+        {/* Dense Hardware Readout Strip */}
+        <KpiSummaryStrip summary={report.summary} />
 
-        {/* 1. Real-Data Benchmarks Primary View */}
-        {showSection('real-data') && <RealDataBenchmarks dataset={activeRealData} />}
-
-        {/* 1B. Apples-to-Apples devb-ram Baseline & 2x SIGKILL Crash-Restart Proof */}
-        {showSection('baseline-crash') && (
+        {/* 1. Primary Proof: Apples-to-Apples devb-ram Baseline & SIGKILL Crash Isolation */}
+        {show('overview') && (
           <BaselineAndCrashProof
             baselineDataset={activeBaseline}
             crashDataset={activeCrash}
           />
         )}
 
-        {/* 2. Freedom-From-Interference A/B RT Isolation Jitter Comparison */}
-        {showSection('rt-isolation') && <RtIsolationComparison dataset={activeRtIsolation} />}
+        {/* 2. Real-Data Corpus Benchmarks */}
+        {(show('real-data') || activeView === 'overview') && (
+          <RealDataBenchmarks dataset={activeRealData} />
+        )}
 
-        {/* 3. Interactive 4 KiB Page-Table Heatmap Grid (Zero / LZ4 / Zstd / Raw / Free) */}
-        {showSection('heatmap') && (
+        {/* 3. Freedom-From-Interference A/B RT Isolation */}
+        {show('rt-isolation') && <RtIsolationComparison dataset={activeRtIsolation} />}
+
+        {/* 4. 4 KiB Page-Table Heatmap */}
+        {show('heatmap') && (
           <PageTableHeatmap
             pages={report.page_map_sample}
             hasExactPageMap={activeDataset.hasExactPageMap}
           />
         )}
 
-        {/* 4. Physical AI 6-Axis Robot Arm Simulated Episode & Snapshot Replay */}
-        {showSection('physical-ai') && <PhysicalAiReplayPanel dataset={activePhysicalAi} />}
+        {/* 5. 6-Axis Robot Arm Flight Recorder & Snapshot Replay */}
+        {show('physical-ai') && <PhysicalAiReplayPanel dataset={activePhysicalAi} />}
 
-        {/* 5. Automotive & Robotics ECU Memory Calculator (Driven by Real-Data Ratios) */}
-        {showSection('ecu-calc') && <EcuMemoryCalculator realData={activeRealData.report} />}
+        {/* 6. ECU DRAM Sizing Calculator */}
+        {show('ecu-calc') && <EcuMemoryCalculator realData={activeRealData.report} />}
 
-        {/* 6. Synthetic Unit & Stress Test Profiles (shown in All view) */}
-        {activeView === 'all' && (
+        {/* 7. Synthetic Stress Suite */}
+        {show('synthetic') && (
           <WorkloadProfileComparison
             profiles={report.profiles}
             onRestoreBundledReport={customDataset ? handleResetAll : undefined}
           />
         )}
 
-        {/* 7. Drag-and-Drop JSON / .stats Loader (shown in All view) */}
-        {activeView === 'all' && (
+        {/* 8. Client-Side JSON / .stats Loader */}
+        {show('load') && (
           <ReportDropLoader
             activeDataset={activeDataset}
-            isCustomLoaded={
-              customRealData !== null ||
-              customDataset !== null ||
-              customPhysicalAi !== null ||
-              customRtIsolation !== null || customBaseline !== null || customCrash !== null
-            }
+            isCustomLoaded={isCustomLoaded}
             onLoadRawText={handleLoadRawText}
             onResetToBundled={handleResetAll}
           />
@@ -329,12 +323,27 @@ export const App: React.FC = () => {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-800/80 bg-[#080d19] py-4 px-4 sm:px-6 text-xs font-mono text-slate-500">
+      <footer className="border-t border-[#22262e] bg-[#121519] py-2.5 px-4 sm:px-6 text-[11px] font-mono text-[#68707e]">
         <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
-            dev-zram Studio · QNX SDP 8.0 · Zero-Malloc Slab · procmgr_ability() · All timings measured on QNX 8.0 QEMU + KVM
+            dev-zram · QNX SDP 8.0 (qcc 12.2.0) · 12-class static mmap slab · procmgr_ability() locked · Measured on QNX 8.0 QEMU + KVM
           </span>
-          <span>QNX Global Hackathon 2026</span>
+          <div className="flex items-center gap-4">
+            <a
+              href="../codelab/"
+              className="text-[#9aa2b1] hover:text-[#e6e9ef] underline-offset-2 hover:underline"
+            >
+              Codelab
+            </a>
+            <a
+              href="https://github.com/RajdeepG7000/dev-zram"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#9aa2b1] hover:text-[#e6e9ef] underline-offset-2 hover:underline"
+            >
+              GitHub
+            </a>
+          </div>
         </div>
       </footer>
     </div>

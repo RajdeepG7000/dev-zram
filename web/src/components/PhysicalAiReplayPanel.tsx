@@ -1,15 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Activity,
-  AlertTriangle,
-  Camera,
-  CheckCircle2,
-  Pause,
-  Play,
-  RotateCcw,
-  ShieldCheck,
-  Zap,
-} from 'lucide-react';
 import type { ParsedPhysicalAiDataset } from '../types/zram.ts';
 import { formatBytes } from '../utils/formatters.ts';
 
@@ -18,12 +7,12 @@ interface PhysicalAiReplayPanelProps {
 }
 
 const JOINT_META = [
-  { idx: 0, code: 'J1', name: 'Base Yaw', stroke: '#22d3ee', badge: 'text-cyan-300', bar: 'bg-cyan-400' },
-  { idx: 1, code: 'J2', name: 'Shoulder Pitch', stroke: '#10b981', badge: 'text-emerald-300', bar: 'bg-emerald-400' },
-  { idx: 2, code: 'J3', name: 'Elbow Pitch', stroke: '#a78bfa', badge: 'text-violet-300', bar: 'bg-violet-400' },
-  { idx: 3, code: 'J4', name: 'Forearm Roll', stroke: '#38bdf8', badge: 'text-sky-300', bar: 'bg-sky-400' },
-  { idx: 4, code: 'J5', name: 'Wrist Pitch', stroke: '#fbbf24', badge: 'text-amber-300', bar: 'bg-amber-400' },
-  { idx: 5, code: 'J6', name: 'Tool Flange', stroke: '#fb7185', badge: 'text-rose-300', bar: 'bg-rose-400' },
+  { idx: 0, code: 'J1', name: 'Base yaw', stroke: '#2bd48f' },
+  { idx: 1, code: 'J2', name: 'Shoulder pitch', stroke: '#4da3ff' },
+  { idx: 2, code: 'J3', name: 'Elbow pitch', stroke: '#b48ead' },
+  { idx: 3, code: 'J4', name: 'Forearm roll', stroke: '#7aa2f7' },
+  { idx: 4, code: 'J5', name: 'Wrist pitch', stroke: '#e0a458' },
+  { idx: 5, code: 'J6', name: 'Tool flange', stroke: '#9aa2b1' },
 ];
 
 export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ dataset }) => {
@@ -35,13 +24,11 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
   );
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
 
-  // Keep scrubIdx in bounds when a new report is loaded
   useEffect(() => {
     setIsPlaying(false);
     setScrubIdx(Math.max(0, replay_sample.length - 1));
   }, [replay_sample]);
 
-  // Smooth playback timer through /dev/zram0.snap frames
   useEffect(() => {
     if (!isPlaying || replay_sample.length <= 1) return;
     const timer = window.setInterval(() => {
@@ -64,18 +51,17 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
       halted: false,
     };
 
-  // Chart coordinate geometry
   const chartGeom = useMemo(() => {
     const W = 780;
     const padL = 48;
-    const padR = 18;
+    const padR = 16;
     const plotW = W - padL - padR;
 
-    const topY0 = 18;
+    const topY0 = 16;
     const topY1 = 176;
     const topH = topY1 - topY0;
 
-    const botY0 = 208;
+    const botY0 = 206;
     const botY1 = 286;
     const botH = botY1 - botY0;
 
@@ -142,8 +128,6 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
       maxAbsQ,
       maxTorque,
       xOf,
-      yOfQ,
-      yOfTorque,
       jointPaths,
       torqueLine,
       torqueArea,
@@ -153,7 +137,6 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
     };
   }, [trajectory_sample, replay_sample, summary.duration_s, summary.collision_time_s]);
 
-  // 2D Planar Kinematic Projection for live visual posture feedback
   const armJointCoords = useMemo(() => {
     const q = activeFrame.q;
     const base = { x: 96, y: 156 };
@@ -192,150 +175,115 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
 
   return (
     <section
-      aria-label="Physical AI Incident Snapshot and Trajectory Replay"
-      className="rounded-2xl border border-violet-500/35 bg-[#0b1220] p-5 space-y-4"
+      aria-label="6-axis arm flight recorder and snapshot replay"
+      className="border border-[#22262e] bg-[#121519] rounded-[2px]"
     >
-      {/* Panel Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-slate-800/80">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-[#22262e] flex flex-col lg:flex-row lg:items-baseline lg:justify-between gap-2">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Zap className="w-4 h-4 text-violet-400" />
-            <h2 className="text-base font-semibold text-slate-100">
-              Physical AI 6-Axis Arm · Incident Snapshot &amp; Trajectory Replay
-            </h2>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-400/35">
-              QNX-Internal {report.qnx_rt_control_hz ?? target.qnx_rt_control_hz ?? target.control_hz} Hz RT Loop · ~{report.plant_exchange_hz ?? target.plant_exchange_hz ?? 100} Hz Sim Bridge
-            </span>
-            {isPlaceholder ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/45">
-                <AlertTriangle className="w-3 h-3 text-amber-400" />
-                PLACEHOLDER EPISODE
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/45">
-                <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                SIMULATED MUJOCO EPISODE · QNX 8.0 QEMU + KVM
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Zero-I/O Priority-25 QNX-internal 500 Hz RT loop pushing 4 KiB frames via lock-free SPSC ring buffer to a Priority-12 recorder writing <code className="text-slate-200">{target.device}</code> (direct open, 0 B flash), freezing <code className="text-slate-200">{target.snapshot_device}</code> via CoW snapshot. All timings measured on QNX 8.0 QEMU + KVM.
+          <h2 className="text-sm font-semibold text-[#e6e9ef]">
+            Example client: 6-DOF arm flight recorder &amp; CoW snapshot replay (simulated episode)
+          </h2>
+          <p className="text-xs text-[#9aa2b1] mt-0.5">
+            Priority-25 QNX-internal {report.qnx_rt_control_hz ?? target.qnx_rt_control_hz ?? target.control_hz} Hz control loop (~{report.plant_exchange_hz ?? target.plant_exchange_hz ?? 100} Hz MuJoCo bridge) pushing frames over a lock-free SPSC ring to <code>{target.device}</code>, freezing <code>{target.snapshot_device}</code> on collision.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-          {summary.snapshot_cow_faults !== undefined && (
-            <span className="px-2.5 py-1 rounded-md bg-violet-950/35 border border-violet-500/35 text-violet-200">
-              {summary.snapshot_cow_faults.toLocaleString()} CoW faults · {(summary.rt_fastpath_writes ?? 0).toLocaleString()} RT fastpath W
-            </span>
-          )}
-          <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-300">
-            {target.controller}
-          </span>
+        <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-[#9aa2b1] shrink-0">
+          {isPlaceholder && <span className="text-[#e0a458]">preview fixture</span>}
+          <span>{target.controller}</span>
+          <span className="text-[#68707e]">Measured on QNX 8.0 QEMU + KVM</span>
         </div>
       </div>
 
-      {/* Real-Time Flight Recorder KPI Strip (8 Metrics) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
-        <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">QNX-Internal RT</div>
-          <div className="mt-1 text-base font-bold font-mono text-slate-100">
-            {target.control_hz} Hz
-          </div>
-          <div className="text-[10px] font-mono text-slate-400">
+      {/* 8-Column Hairline Readout Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 border-b border-[#22262e] divide-y sm:divide-y-0 sm:divide-x divide-[#22262e] font-mono text-xs">
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">Control rate</div>
+          <div className="mt-0.5 font-semibold text-[#e6e9ef]">{target.control_hz} Hz</div>
+          <div className="text-[10px] text-[#68707e]">
             {summary.total_frames.toLocaleString()} frames ({summary.duration_s.toFixed(1)}s)
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">RT Jitter (QEMU+KVM)</div>
-          <div className="mt-1 text-base font-bold font-mono text-cyan-300">
-            {summary.p50_jitter_us.toFixed(1)} µs
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">Loop jitter</div>
+          <div className="mt-0.5 font-semibold text-[#e6e9ef]">
+            p50 {summary.p50_jitter_us.toFixed(1)} µs
           </div>
-          <div className="text-[10px] font-mono text-slate-400">
-            p99 {summary.p99_jitter_us.toFixed(1)} · max {summary.max_jitter_us.toFixed(0)}µs
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-3">
-          <div className="text-[11px] text-slate-300">Deadline Misses</div>
-          <div className="mt-1 text-base font-bold font-mono text-emerald-400">
-            {summary.deadline_misses}
-          </div>
-          <div className="text-[10px] font-mono text-emerald-300/80">
-            {summary.spsc_ring_drops !== undefined ? `2ms OK · ${summary.spsc_ring_drops} SPSC drops` : '2,000 µs budget OK'}
+          <div className="text-[10px] text-[#68707e]">
+            p99 {summary.p99_jitter_us.toFixed(1)} · max {summary.max_jitter_us.toFixed(0)} µs
           </div>
         </div>
 
-        <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-3">
-          <div className="text-[11px] text-slate-300">QNX Detect→Halt</div>
-          <div className="mt-1 text-base font-bold font-mono text-amber-300">
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">Deadline misses</div>
+          <div className="mt-0.5 font-semibold text-[#2bd48f]">{summary.deadline_misses}</div>
+          <div className="text-[10px] text-[#68707e]">
+            {summary.spsc_ring_drops ?? 0} SPSC drops
+          </div>
+        </div>
+
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">QNX detect→halt</div>
+          <div className="mt-0.5 font-semibold text-[#e6e9ef]">
             {summary.collision_halt_latency_us.toFixed(2)} µs
           </div>
-          <div className="text-[10px] font-mono text-amber-200/80">
-            'QNX-side detect→halt cmd'
-          </div>
+          <div className="text-[10px] text-[#68707e]">internal QNX path</div>
         </div>
 
-        <div className="rounded-xl border border-violet-500/40 bg-violet-950/20 p-3">
-          <div className="text-[11px] text-slate-300 flex items-center gap-1">
-            <Camera className="w-3 h-3 text-violet-400" />
-            <span>CoW Snapshot</span>
-          </div>
-          <div className="mt-1 text-base font-bold font-mono text-violet-300">
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">CoW snapshot</div>
+          <div className="mt-0.5 font-semibold text-[#e6e9ef]">
             {summary.snapshot_latency_us.toFixed(1)} µs
           </div>
-          <div className="text-[10px] font-mono text-violet-200/80">
-            {summary.snapshot_latency_us < 50 ? '< 50 µs worst-case (1–46 µs)' : 'DCMD_ZRAM_SNAPSHOT'}
+          <div className="text-[10px] text-[#68707e]">
+            {(summary.snapshot_cow_faults ?? 0).toLocaleString()} CoW faults
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">Sim Episode Ratio</div>
-          <div className="mt-1 text-base font-bold font-mono text-cyan-300">
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">Ring ratio</div>
+          <div className="mt-0.5 font-semibold text-[#e6e9ef]">
             {summary.compression_ratio.toFixed(2)}x
           </div>
-          <div className="text-[10px] font-mono text-slate-400 truncate">
+          <div className="text-[10px] text-[#68707e] truncate">
             {formatBytes(summary.compr_episode_bytes, 0)} / {formatBytes(summary.orig_episode_bytes, 0)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/30 bg-[#080e1a] p-3">
-          <div className="text-[11px] text-slate-400">eMMC Flash Wear</div>
-          <div className="mt-1 text-base font-bold font-mono text-emerald-400">
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">Flash writes</div>
+          <div className="mt-0.5 font-semibold text-[#2bd48f]">
             {formatBytes(summary.flash_writes_bytes)}
           </div>
-          <div className="text-[10px] font-mono text-slate-400">
-            Zero flash writes
-          </div>
+          <div className="text-[10px] text-[#68707e]">RAM ring only</div>
         </div>
 
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3">
-          <div className="text-[11px] text-slate-300">.snap Replay CRC32</div>
-          <div className="mt-1 flex items-center gap-1 text-xs font-bold font-mono text-emerald-300">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>{summary.replay_crc32_match ? 'VERIFIED' : 'MISMATCH'}</span>
+        <div className="p-3">
+          <div className="text-[11px] font-sans text-[#9aa2b1]">Replay CRC32</div>
+          <div className="mt-0.5 font-semibold text-[#2bd48f]">
+            {summary.replay_crc32_match ? 'PASS' : 'FAIL'}
           </div>
-          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-            {summary.replay_frames_verified.toLocaleString()} frames exact
+          <div className="text-[10px] text-[#68707e]">
+            {summary.replay_frames_verified.toLocaleString()} frames
           </div>
         </div>
       </div>
 
-      {/* Main Visualization Grid: Left SVG Trajectory + Torque Chart, Right Scrubber + 6-Joint Gauges */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Left: Multi-Joint 6-DOF Trajectory & External Collision Torque SVG */}
-        <div className="xl:col-span-7 rounded-xl border border-slate-800 bg-[#070c17] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-            <span className="text-slate-200 font-semibold flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-cyan-400" />
-              6-DOF Joint Angles q[1..6] (rad) &amp; Collision Torque Spike ||τ_ext||
+      {/* Oscilloscope Trace + Replay Scrubber */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-[#22262e]">
+        {/* Left: Joint & Torque Oscilloscope */}
+        <div className="xl:col-span-7 p-4 bg-[#080a0d] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-[#9aa2b1]">
+              Joint angles q[1..6] (rad) &amp; external torque norm ||τ_ext|| (N·m)
             </span>
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2.5 text-[10px]">
               {JOINT_META.map((jm) => (
-                <span key={jm.code} className="inline-flex items-center gap-1 text-slate-300">
+                <span key={jm.code} className="inline-flex items-center gap-1 text-[#9aa2b1]">
                   <span
-                    className="w-2.5 h-1 rounded-full inline-block"
+                    className="w-2.5 h-[2px] inline-block"
                     style={{ backgroundColor: jm.stroke }}
                   />
                   {jm.code}
@@ -345,72 +293,70 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
           </div>
 
           <svg
-            viewBox={`0 0 ${chartGeom.W} 308`}
-            className="w-full h-auto rounded-lg bg-[#050912] border border-slate-800/80 select-none"
+            viewBox={`0 0 ${chartGeom.W} 306`}
+            className="w-full h-auto bg-[#080a0d] border border-[#22262e] select-none"
             role="img"
-            aria-label="6-DOF joint trajectory and external collision torque spike chart"
+            aria-label="6-DOF joint trajectory and external collision torque chart"
           >
-            {/* Highlighted /dev/zram0.snap Pre-Collision Frozen Window */}
+            {/* Snapshot Frozen Window */}
             <rect
               x={chartGeom.snapWindowX0}
               y={chartGeom.topY0}
               width={Math.max(2, chartGeom.snapWindowX1 - chartGeom.snapWindowX0)}
               height={chartGeom.topY1 - chartGeom.topY0}
-              fill="rgba(139, 92, 246, 0.09)"
+              fill="rgba(43, 212, 143, 0.06)"
             />
             <text
               x={chartGeom.snapWindowX0 + 6}
-              y={chartGeom.topY0 + 13}
-              fill="#c4b5fd"
+              y={chartGeom.topY0 + 12}
+              fill="#9aa2b1"
               fontSize="10"
-              fontFamily="monospace"
+              fontFamily="IBM Plex Mono, monospace"
             >
-              /dev/zram0.snap frozen window
+              /dev/zram0.snap window
             </text>
 
-            {/* Zero radian centerline */}
+            {/* Zero centerline */}
             <line
               x1={chartGeom.padL}
               y1={(chartGeom.topY0 + chartGeom.topY1) / 2}
               x2={chartGeom.W - chartGeom.padR}
               y2={(chartGeom.topY0 + chartGeom.topY1) / 2}
-              stroke="#1e293b"
-              strokeDasharray="3 3"
+              stroke="#22262e"
+              strokeDasharray="2 3"
             />
 
-            {/* Top subplot border & Y labels */}
             <rect
               x={chartGeom.padL}
               y={chartGeom.topY0}
               width={chartGeom.plotW}
               height={chartGeom.topY1 - chartGeom.topY0}
               fill="none"
-              stroke="#1e293b"
+              stroke="#22262e"
             />
-            <text x={6} y={chartGeom.topY0 + 10} fill="#94a3b8" fontSize="10" fontFamily="monospace">
+            <text x={6} y={chartGeom.topY0 + 9} fill="#68707e" fontSize="10" fontFamily="IBM Plex Mono, monospace">
               +{chartGeom.maxAbsQ.toFixed(1)}r
             </text>
             <text
-              x={14}
+              x={12}
               y={(chartGeom.topY0 + chartGeom.topY1) / 2 + 3}
-              fill="#64748b"
+              fill="#68707e"
               fontSize="10"
-              fontFamily="monospace"
+              fontFamily="IBM Plex Mono, monospace"
             >
               0.0r
             </text>
-            <text x={6} y={chartGeom.topY1 - 2} fill="#94a3b8" fontSize="10" fontFamily="monospace">
+            <text x={6} y={chartGeom.topY1 - 2} fill="#68707e" fontSize="10" fontFamily="IBM Plex Mono, monospace">
               -{chartGeom.maxAbsQ.toFixed(1)}r
             </text>
 
-            {/* 6 Joint Angle Curves */}
             {chartGeom.jointPaths.map((d, idx) => (
               <path
                 key={JOINT_META[idx].code}
                 d={d}
                 fill="none"
                 stroke={JOINT_META[idx].stroke}
-                strokeWidth="1.65"
+                strokeWidth="1.4"
                 strokeLinejoin="round"
               />
             ))}
@@ -422,70 +368,67 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
               width={chartGeom.plotW}
               height={chartGeom.botY1 - chartGeom.botY0}
               fill="none"
-              stroke="#1e293b"
+              stroke="#22262e"
             />
-            <text x={6} y={chartGeom.botY0 + 10} fill="#fda4af" fontSize="10" fontFamily="monospace">
+            <text x={6} y={chartGeom.botY0 + 10} fill="#e06c75" fontSize="10" fontFamily="IBM Plex Mono, monospace">
               {chartGeom.maxTorque.toFixed(0)}Nm
             </text>
-            <text x={14} y={chartGeom.botY1 - 2} fill="#64748b" fontSize="10" fontFamily="monospace">
+            <text x={14} y={chartGeom.botY1 - 2} fill="#68707e" fontSize="10" fontFamily="IBM Plex Mono, monospace">
               0Nm
             </text>
             <text
               x={chartGeom.padL + 6}
-              y={chartGeom.botY0 + 13}
-              fill="#fda4af"
+              y={chartGeom.botY0 + 12}
+              fill="#9aa2b1"
               fontSize="10"
-              fontFamily="monospace"
+              fontFamily="IBM Plex Mono, monospace"
             >
-              External Collision Torque ||τ_ext|| (N·m)
+              External collision torque ||τ_ext|| (N·m)
             </text>
 
             {chartGeom.torqueArea && (
-              <path d={chartGeom.torqueArea} fill="rgba(244, 63, 94, 0.18)" />
+              <path d={chartGeom.torqueArea} fill="rgba(224, 108, 117, 0.14)" />
             )}
             {chartGeom.torqueLine && (
               <path
                 d={chartGeom.torqueLine}
                 fill="none"
-                stroke="#fb7185"
-                strokeWidth="1.8"
+                stroke="#e06c75"
+                strokeWidth="1.5"
                 strokeLinejoin="round"
               />
             )}
 
-            {/* Vertical Collision + CoW Snapshot Trigger Line */}
+            {/* Collision Trigger Line */}
             <line
               x1={chartGeom.collisionX}
               y1={chartGeom.topY0}
               x2={chartGeom.collisionX}
               y2={chartGeom.botY1}
-              stroke="#f59e0b"
-              strokeWidth="1.8"
-              strokeDasharray="4 3"
+              stroke="#e0a458"
+              strokeWidth="1.4"
+              strokeDasharray="3 3"
             />
             <text
-              x={Math.min(chartGeom.W - 195, chartGeom.collisionX + 5)}
-              y={chartGeom.topY0 + 13}
-              fill="#fcd34d"
+              x={Math.min(chartGeom.W - 185, chartGeom.collisionX + 5)}
+              y={chartGeom.topY0 + 12}
+              fill="#e0a458"
               fontSize="10"
-              fontFamily="monospace"
-              fontWeight="bold"
+              fontFamily="IBM Plex Mono, monospace"
             >
-              COLLISION + SNAP ({summary.collision_time_s.toFixed(2)}s)
+              collision @ {summary.collision_time_s.toFixed(2)}s
             </text>
 
-            {/* Interactive Replay Scrubber Cursor */}
+            {/* Scrubber Cursor */}
             <line
               x1={scrubCursorX}
               y1={chartGeom.topY0}
               x2={scrubCursorX}
               y2={chartGeom.botY1}
-              stroke="#ffffff"
-              strokeWidth="1.6"
+              stroke="#e6e9ef"
+              strokeWidth="1.2"
             />
-            <circle cx={scrubCursorX} cy={chartGeom.topY0} r="3.5" fill="#ffffff" />
 
-            {/* Time Axis Ticks */}
             {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
               const tVal = chartGeom.minT + frac * (chartGeom.maxT - chartGeom.minT);
               const x = chartGeom.xOf(tVal);
@@ -493,11 +436,11 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
                 <text
                   key={frac}
                   x={x}
-                  y={302}
+                  y={301}
                   textAnchor="middle"
-                  fill="#94a3b8"
+                  fill="#68707e"
                   fontSize="10"
-                  fontFamily="monospace"
+                  fontFamily="IBM Plex Mono, monospace"
                 >
                   {tVal.toFixed(2)}s
                 </text>
@@ -506,19 +449,17 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
           </svg>
         </div>
 
-        {/* Right: Replay Scrubber Controls + Live 2D Arm Posture + 6-DOF Joint Angle Gauges */}
-        <div className="xl:col-span-5 rounded-xl border border-slate-800 bg-[#080e1b] p-4 space-y-4">
-          {/* Scrubber Controls */}
-          <div className="space-y-2.5 pb-3 border-b border-slate-800">
+        {/* Right: Scrubber + 2D Pose + Joint Readout Table */}
+        <div className="xl:col-span-5 p-4 flex flex-col justify-between space-y-4 bg-[#121519]">
+          <div className="space-y-2.5 pb-3 border-b border-[#22262e]">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleTogglePlay}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-violet-500 text-white hover:bg-violet-400 transition cursor-pointer"
+                  className="px-3 py-1 border border-[#343a46] bg-[#181c22] hover:border-[#2bd48f] text-xs font-mono text-[#e6e9ef] cursor-pointer transition-colors"
                 >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {isPlaying ? 'Pause' : 'Play .snap Replay'}
+                  {isPlaying ? 'Pause' : 'Play .snap'}
                 </button>
                 <button
                   type="button"
@@ -526,25 +467,22 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
                     setIsPlaying(false);
                     setScrubIdx(0);
                   }}
-                  title="Rewind to start of /dev/zram0.snap window"
-                  className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:border-slate-500 cursor-pointer"
+                  className="px-2.5 py-1 border border-[#22262e] bg-[#080a0d] hover:border-[#343a46] text-xs font-mono text-[#9aa2b1] cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  Rewind
                 </button>
               </div>
 
-              <div className="text-right font-mono">
-                <span className="text-sm font-bold text-white">
+              <div className="text-right font-mono text-xs">
+                <span className="text-[#e6e9ef] font-semibold">
                   t = {activeFrame.t_s.toFixed(3)}s
                 </span>
                 <span
-                  className={`ml-2 px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                    activeFrame.halted
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
-                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                  className={`ml-2 text-[11px] ${
+                    activeFrame.halted ? 'text-[#e06c75]' : 'text-[#2bd48f]'
                   }`}
                 >
-                  {activeFrame.halted ? 'HALTED' : 'TRACKING'}
+                  [{activeFrame.halted ? 'HALTED' : 'TRACKING'}]
                 </span>
               </div>
             </div>
@@ -559,42 +497,32 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
                 setIsPlaying(false);
                 setScrubIdx(Number(e.target.value));
               }}
-              className="w-full h-2 rounded-lg bg-slate-800 accent-violet-400 cursor-pointer"
+              className="w-full h-1.5 bg-[#080a0d] accent-[#2bd48f] cursor-pointer"
             />
 
-            <div className="flex justify-between text-[11px] font-mono text-slate-400">
+            <div className="flex justify-between text-[11px] font-mono text-[#9aa2b1]">
               <span>
-                Frame {scrubIdx + 1} / {replay_sample.length} ({target.snapshot_device})
+                frame {scrubIdx + 1} / {replay_sample.length} ({target.snapshot_device})
               </span>
-              <span className="text-rose-300">
-                ||τ_ext|| = {activeFrame.ext_torque_norm.toFixed(2)} N·m
-              </span>
+              <span>||τ_ext|| = {activeFrame.ext_torque_norm.toFixed(2)} N·m</span>
             </div>
           </div>
 
-          {/* Kinematic Silhouette + 6-Axis Joint Gauges */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-            {/* Compact 2D Kinematic Posture View */}
-            <div className="sm:col-span-5 rounded-lg bg-[#050912] border border-slate-800/90 p-2 flex flex-col items-center">
-              <div className="text-[10px] font-mono text-slate-400 mb-1">
-                6-DOF Kinematic Pose
-              </div>
-              <svg viewBox="0 0 192 176" className="w-full max-w-[175px] h-auto">
-                {/* Workspace Floor */}
-                <line x1="16" y1="156" x2="176" y2="156" stroke="#334155" strokeWidth="2" />
-                {/* Obstacle Zone */}
+            <div className="sm:col-span-5 bg-[#080a0d] border border-[#22262e] p-2 flex flex-col items-center">
+              <div className="text-[10px] font-mono text-[#68707e] mb-1">PLANAR PROJECTION</div>
+              <svg viewBox="0 0 192 176" className="w-full max-w-[170px] h-auto">
+                <line x1="16" y1="156" x2="176" y2="156" stroke="#343a46" strokeWidth="1.5" />
                 <circle
                   cx="144"
                   cy="92"
                   r="11"
-                  fill={activeFrame.halted ? 'rgba(244, 63, 94, 0.35)' : 'rgba(245, 158, 11, 0.18)'}
-                  stroke={activeFrame.halted ? '#fb7185' : '#f59e0b'}
-                  strokeWidth="1.5"
+                  fill={activeFrame.halted ? 'rgba(224, 108, 117, 0.28)' : 'rgba(224, 164, 88, 0.14)'}
+                  stroke={activeFrame.halted ? '#e06c75' : '#e0a458'}
+                  strokeWidth="1.2"
                   strokeDasharray="2 2"
                 />
-                {/* Pedestal */}
-                <rect x="82" y="148" width="28" height="8" rx="2" fill="#475569" />
-                {/* Articulated Links */}
+                <rect x="82" y="148" width="28" height="8" fill="#343a46" />
                 {armJointCoords.slice(0, -1).map((pt, i) => {
                   const next = armJointCoords[i + 1];
                   return (
@@ -604,31 +532,29 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
                       y1={pt.y}
                       x2={next.x}
                       y2={next.y}
-                      stroke={JOINT_META[i + 1]?.stroke ?? '#38bdf8'}
-                      strokeWidth={6 - i}
-                      strokeLinecap="round"
+                      stroke="#9aa2b1"
+                      strokeWidth={5 - i * 0.8}
+                      strokeLinecap="square"
                     />
                   );
                 })}
-                {/* Joint Pivots */}
                 {armJointCoords.map((pt, i) => (
                   <circle
                     key={i}
                     cx={pt.x}
                     cy={pt.y}
-                    r={i === armJointCoords.length - 1 ? 4 : 3.2}
-                    fill="#0f172a"
-                    stroke="#f8fafc"
-                    strokeWidth="1.5"
+                    r={i === armJointCoords.length - 1 ? 3.5 : 2.8}
+                    fill="#0c0e11"
+                    stroke="#2bd48f"
+                    strokeWidth="1.4"
                   />
                 ))}
               </svg>
-              <div className="text-[10px] font-mono text-slate-500">
-                Base J1: {(((activeFrame.q[0] ?? 0) * 180) / Math.PI).toFixed(1)}°
+              <div className="text-[10px] font-mono text-[#68707e]">
+                J1 yaw: {(((activeFrame.q[0] ?? 0) * 180) / Math.PI).toFixed(1)}°
               </div>
             </div>
 
-            {/* 6-Joint Angle Gauges */}
             <div className="sm:col-span-7 space-y-2">
               {JOINT_META.map((jm) => {
                 const rad = activeFrame.q[jm.idx] ?? 0;
@@ -638,17 +564,17 @@ export const PhysicalAiReplayPanel: React.FC<PhysicalAiReplayPanelProps> = ({ da
                 return (
                   <div key={jm.code} className="space-y-0.5">
                     <div className="flex items-center justify-between text-[11px] font-mono">
-                      <span className={jm.badge}>
-                        {jm.code} <span className="text-slate-400">{jm.name}</span>
+                      <span className="text-[#9aa2b1]">
+                        <strong className="text-[#e6e9ef] font-medium">{jm.code}</strong> {jm.name}
                       </span>
-                      <span className="text-slate-200">
+                      <span className="text-[#e6e9ef]">
                         {rad >= 0 ? `+${rad.toFixed(2)}` : rad.toFixed(2)}r ({deg.toFixed(0)}°)
                       </span>
                     </div>
-                    <div className="relative h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div className="h-1 bg-[#080a0d] border border-[#22262e]">
                       <div
-                        className={`h-full rounded-full ${jm.bar}`}
-                        style={{ width: `${normPct}%` }}
+                        className="h-full"
+                        style={{ width: `${normPct}%`, backgroundColor: jm.stroke }}
                       />
                     </div>
                   </div>

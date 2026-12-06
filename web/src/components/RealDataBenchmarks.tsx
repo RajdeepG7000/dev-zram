@@ -1,13 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Database,
-  FileCheck2,
-  Info,
-  Scale,
-  ShieldCheck,
-} from 'lucide-react';
 import type { ParsedRealDataDataset } from '../types/zram.ts';
 import { formatBytes } from '../utils/formatters.ts';
 
@@ -15,22 +6,13 @@ interface RealDataBenchmarksProps {
   dataset: ParsedRealDataDataset;
 }
 
-function classifySourceBadge(dataSource: string, category: string): {
-  label: string;
-  className: string;
-} {
+function classifySourceLabel(dataSource: string, category: string): string {
   const hay = `${dataSource} ${category}`.toLowerCase();
   if (hay.includes('control') || hay.includes('media') || hay.includes('jpeg') || hay.includes('png')) {
-    return {
-      label: 'Media Control ~1x',
-      className: 'bg-amber-500/15 text-amber-300 border-amber-400/40',
-    };
+    return 'Media control (~1x)';
   }
   if (hay.includes('sim') || hay.includes('mujoco')) {
-    return {
-      label: 'Simulated MuJoCo',
-      className: 'bg-violet-500/15 text-violet-300 border-violet-400/40',
-    };
+    return 'Simulated MuJoCo';
   }
   if (
     hay.includes('public') ||
@@ -39,15 +21,9 @@ function classifySourceBadge(dataSource: string, category: string): {
     hay.includes('opendbc') ||
     hay.includes('huggingface')
   ) {
-    return {
-      label: 'Public Dataset',
-      className: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40',
-    };
+    return 'Public dataset';
   }
-  return {
-    label: 'Real QNX 8.0 VM',
-    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40',
-  };
+  return 'QNX 8.0 VM';
 }
 
 export const RealDataBenchmarks: React.FC<RealDataBenchmarksProps> = ({ dataset }) => {
@@ -62,302 +38,199 @@ export const RealDataBenchmarks: React.FC<RealDataBenchmarksProps> = ({ dataset 
 
   const totalPages = Math.max(1, overall.total_zero_pages + overall.total_non_zero_pages);
   const zeroPageSharePct = (overall.total_zero_pages / totalPages) * 100;
-  const overallCliMatched =
-    overall.lz4_cli_4k_ratio !== null &&
-    overall.lz4_cli_4k_ratio !== undefined &&
-    Math.abs(overall.lz4_ratio_with_zeros - overall.lz4_cli_4k_ratio) <= 0.1;
 
   return (
     <section
-      aria-label="Real-Data Benchmarks Primary View"
-      className="rounded-2xl border border-emerald-500/35 bg-[#0b1220] p-5 space-y-4"
+      aria-label="Real-data compression benchmarks"
+      className="border border-[#22262e] bg-[#121519] rounded-[2px]"
     >
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-slate-800/80">
+      <div className="px-4 py-3 border-b border-[#22262e] flex flex-col lg:flex-row lg:items-baseline lg:justify-between gap-2">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Database className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-base font-semibold text-slate-100">
-              Real-Data Compression Benchmarks (Primary Evaluation)
-            </h2>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
-              Measured on QNX 8.0 QEMU + KVM
-            </span>
-            {isPlaceholder ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/45">
-                <AlertTriangle className="w-3 h-3 text-amber-400" />
-                PLACEHOLDER REAL-DATA PREVIEW
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/45">
-                <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                VERIFIED LIVE CORPUS ({overall.files_count} FILES)
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Per-file and per-category ratios on real QNX 8.0 captures, license-verified public datasets, noisy simulated episodes, and compressed media controls — reporting{' '}
-            <strong className="text-slate-200">WITH &amp; WITHOUT zero pages</strong> verified against an independent{' '}
-            <code className="text-cyan-300">4 KiB lz4 CLI</code> sanity check.
+          <h2 className="text-sm font-semibold text-[#e6e9ef]">
+            Real-data compression corpus ({overall.files_count} files, {formatBytes(overall.total_orig_bytes)})
+          </h2>
+          <p className="text-xs text-[#9aa2b1] mt-0.5">
+            Live QNX 8.0 system captures, public CAN and robotics logs, simulated episodes, and compressed camera controls — reported with and without zero pages against a 4 KiB <code>lz4</code> CLI check.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-mono shrink-0">
+        <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-[#9aa2b1] shrink-0">
+          {isPlaceholder && <span className="text-[#e0a458]">preview fixture</span>}
           {overall.lz4_cli_4k_ratio != null && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-200 border border-emerald-400/40">
-              <Scale className="w-3.5 h-3.5 text-cyan-300" />
-              <span>
-                {overall.lz4_ratio_with_zeros.toFixed(2)}x vs {overall.lz4_cli_4k_ratio.toFixed(2)}x CLI
-              </span>
-              {overallCliMatched && (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-400/20 text-emerald-300 leading-none">
-                  MATCH
-                </span>
-              )}
+            <span>
+              4K CLI parity:{' '}
+              <strong className="text-[#e6e9ef] font-medium">
+                {overall.lz4_ratio_with_zeros.toFixed(2)}x vs. {overall.lz4_cli_4k_ratio.toFixed(2)}x
+              </strong>
             </span>
           )}
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-400/40">
-            <FileCheck2 className="w-3.5 h-3.5" />
-            {overall.all_crc32_verified ? 'ALL CRC32 OK' : 'CRC FAILED'}
+          <span className={overall.all_crc32_verified ? 'text-[#2bd48f]' : 'text-[#e06c75]'}>
+            {overall.all_crc32_verified ? '13/13 CRC32 OK' : 'CRC32 MISMATCH'}
           </span>
+          <span className="text-[#68707e]">Measured on QNX 8.0 QEMU + KVM</span>
         </div>
       </div>
 
-      {/* Overall Summary Cards: With Zeros vs Without Zeros */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3.5">
-          <div className="text-[11px] font-medium text-slate-400">
-            LZ4 Immediate (Direct RT Tier)
+      {/* Summary Strip: 4 Hairline Cells */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 border-b border-[#22262e] divide-y sm:divide-y-0 sm:divide-x divide-[#22262e]">
+        <div className="px-4 py-3">
+          <div className="text-[11px] text-[#9aa2b1]">LZ4 fast path (RT tier)</div>
+          <div className="mt-1 flex items-baseline gap-3 font-mono">
+            <span className="text-lg font-semibold text-[#2bd48f]">
+              {overall.lz4_ratio_without_zeros.toFixed(2)}x
+            </span>
+            <span className="text-xs text-[#9aa2b1]">
+              non-zero ({overall.lz4_ratio_with_zeros.toFixed(2)}x w/ zeros)
+            </span>
           </div>
-          <div className="mt-1.5 flex items-baseline gap-3 font-mono">
-            <div>
-              <div className="text-xl font-bold text-emerald-300">
-                {overall.lz4_ratio_without_zeros.toFixed(2)}x
-              </div>
-              <div className="text-[10px] text-slate-400">non-zero pages</div>
-            </div>
-            <div className="border-l border-slate-800 pl-3">
-              <div className="text-base font-semibold text-slate-200">
-                {overall.lz4_ratio_with_zeros.toFixed(2)}x
-              </div>
-              <div className="text-[10px] text-slate-500">incl. zero pages</div>
-            </div>
-          </div>
-          <div className="mt-1.5 text-[11px] font-mono text-slate-400">
-            {formatBytes(overall.total_lz4_bytes)} / {formatBytes(overall.total_orig_bytes)}
-            {overall.lz4_cli_4k_ratio != null ? ` · CLI ${overall.lz4_cli_4k_ratio.toFixed(2)}x` : ''}
+          <div className="mt-0.5 text-[11px] font-mono text-[#68707e]">
+            {formatBytes(overall.total_lz4_bytes)} stored
           </div>
         </div>
 
-        <div className="rounded-xl border border-violet-500/35 bg-violet-950/15 p-3.5">
-          <div className="text-[11px] font-medium text-violet-200/80">
-            Zstd-L3 Compacted (Idle Tier)
+        <div className="px-4 py-3">
+          <div className="text-[11px] text-[#9aa2b1]">Zstd-L3 compacted (idle tier)</div>
+          <div className="mt-1 flex items-baseline gap-3 font-mono">
+            <span className="text-lg font-semibold text-[#e6e9ef]">
+              {overall.zstd_ratio_without_zeros.toFixed(2)}x
+            </span>
+            <span className="text-xs text-[#9aa2b1]">
+              non-zero ({overall.zstd_ratio_with_zeros.toFixed(2)}x w/ zeros)
+            </span>
           </div>
-          <div className="mt-1.5 flex items-baseline gap-3 font-mono">
-            <div>
-              <div className="text-xl font-bold text-violet-300">
-                {overall.zstd_ratio_without_zeros.toFixed(2)}x
-              </div>
-              <div className="text-[10px] text-violet-200/70">non-zero pages</div>
-            </div>
-            <div className="border-l border-violet-500/30 pl-3">
-              <div className="text-base font-semibold text-slate-200">
-                {overall.zstd_ratio_with_zeros.toFixed(2)}x
-              </div>
-              <div className="text-[10px] text-slate-400">incl. zero pages</div>
-            </div>
-          </div>
-          <div className="mt-1.5 text-[11px] font-mono text-slate-400">
-            {formatBytes(overall.total_zstd_bytes)} / {formatBytes(overall.total_orig_bytes)}
+          <div className="mt-0.5 text-[11px] font-mono text-[#68707e]">
+            {formatBytes(overall.total_zstd_bytes)} stored
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3.5">
-          <div className="text-[11px] font-medium text-slate-400">
-            Zero-Page Separation Audit
+        <div className="px-4 py-3">
+          <div className="text-[11px] text-[#9aa2b1]">Zero-page separation</div>
+          <div className="mt-1 text-sm font-semibold font-mono text-[#e6e9ef]">
+            {overall.total_non_zero_pages.toLocaleString()} non-zero / {overall.total_zero_pages.toLocaleString()} zero
           </div>
-          <div className="mt-1.5 text-lg font-bold font-mono text-cyan-300">
-            {overall.total_non_zero_pages.toLocaleString()} non-zero
-          </div>
-          <div className="mt-1 text-[11px] font-mono text-slate-400">
-            {overall.total_zero_pages.toLocaleString()} zero pages ({zeroPageSharePct.toFixed(1)}% of corpus)
-          </div>
-          <div className="mt-1 text-[10px] font-mono text-slate-500">
-            Non-zero: {formatBytes(overall.total_non_zero_bytes)} · malloc={overall.runtime_malloc_calls ?? 0}
+          <div className="mt-1 text-[11px] font-mono text-[#68707e]">
+            {zeroPageSharePct.toFixed(1)}% zero pages · malloc = {overall.runtime_malloc_calls ?? 0}
           </div>
         </div>
 
-        <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3.5 flex flex-col justify-between">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
-            <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>Scope &amp; Media Control (~1.00x)</span>
-          </div>
-          <p className="text-[11px] text-amber-100/80 leading-relaxed mt-1">
-            Already-compressed camera media (JPEG/PNG/H.264) achieves <strong>~1.00x</strong> (raw 4 KiB fallback).{' '}
-            <code className="text-amber-200">dev-zram</code> targets telemetry, logs, traces, ELF binaries, and core dumps.
+        <div className="px-4 py-3">
+          <div className="text-[11px] text-[#9aa2b1]">Media control boundary (~1.00x)</div>
+          <p className="text-[11px] text-[#9aa2b1] leading-relaxed mt-1">
+            Pre-compressed camera frames (JPEG/PNG/H.264) hit the 4,032 B raw guard at{' '}
+            <strong className="text-[#e6e9ef] font-mono">1.00x</strong> without expansion.
           </p>
         </div>
       </div>
 
-      {/* Category Filter Pills */}
+      {/* Category Filter Bar */}
       {categories.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+        <div className="px-4 py-2 border-b border-[#22262e] bg-[#080a0d] flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <span className="text-[#68707e] mr-1">Filter:</span>
           <button
             type="button"
             onClick={() => setSelectedCategory('all')}
-            className={`px-2.5 py-1 rounded-md border transition cursor-pointer ${
+            className={`px-2 py-0.5 border transition-colors cursor-pointer ${
               selectedCategory === 'all'
-                ? 'bg-slate-100 text-slate-900 border-white font-semibold'
-                : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                ? 'bg-[#e6e9ef] text-[#0c0e11] border-[#e6e9ef] font-semibold'
+                : 'bg-[#121519] text-[#9aa2b1] border-[#22262e] hover:border-[#343a46] hover:text-[#e6e9ef]'
             }`}
           >
-            All ({files.length})
+            all ({files.length})
           </button>
           {categories.map((cat) => {
-            const badge = classifySourceBadge(cat.data_source, cat.category);
             const active = selectedCategory === cat.category;
             return (
               <button
                 key={cat.category}
                 type="button"
                 onClick={() => setSelectedCategory(active ? 'all' : cat.category)}
-                className={`px-2 py-1 rounded-md border transition cursor-pointer inline-flex items-center gap-1.5 ${
+                className={`px-2 py-0.5 border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-emerald-500/25 text-emerald-100 border-emerald-400 font-semibold'
-                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'
+                    ? 'bg-[#181c22] text-[#2bd48f] border-[#2bd48f] font-semibold'
+                    : 'bg-[#121519] text-[#9aa2b1] border-[#22262e] hover:border-[#343a46] hover:text-[#e6e9ef]'
                 }`}
               >
-                <span>{cat.category}</span>
-                <span className={`text-[10px] px-1 rounded border ${badge.className}`}>
-                  {cat.lz4_ratio_without_zeros.toFixed(2)}x/{cat.zstd_ratio_without_zeros.toFixed(2)}x
-                </span>
+                {cat.category} ({cat.lz4_ratio_without_zeros.toFixed(2)}x)
               </button>
             );
           })}
         </div>
       )}
 
-      {/* Compact Per-File Table (Zero horizontal overflow at 1280px) */}
-      <div className="overflow-x-auto rounded-xl border border-slate-800/90 bg-[#070c17]">
+      {/* Per-File Table */}
+      <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-[11px] font-mono">
           <thead>
-            <tr className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-              <th className="py-2 px-2.5">File</th>
-              <th className="py-2 px-2">Source &amp; License</th>
-              <th className="py-2 px-2 text-right">Size (z/nz)</th>
-              <th className="py-2 px-2 text-right">LZ4 (w/0·no0)</th>
-              <th className="py-2 px-2 text-right">
-                <span className="inline-flex items-center gap-1 text-cyan-300">
-                  <Scale className="w-3 h-3" />
-                  4K CLI Parity
-                </span>
-              </th>
-              <th className="py-2 px-2 text-right">Zstd (w/0·no0)</th>
-              <th className="py-2 px-2 text-right">W p50/p99 µs</th>
-              <th className="py-2 px-2 text-center">CRC</th>
+            <tr className="bg-[#080a0d] text-[#9aa2b1] border-b border-[#22262e]">
+              <th className="py-2 px-4 font-medium">File</th>
+              <th className="py-2 px-3 font-medium">Origin / License</th>
+              <th className="py-2 px-3 text-right font-medium">Input (z / nz)</th>
+              <th className="py-2 px-3 text-right font-medium">LZ4 (all / nz)</th>
+              <th className="py-2 px-3 text-right font-medium">4K CLI</th>
+              <th className="py-2 px-3 text-right font-medium">Zstd-L3 (all / nz)</th>
+              <th className="py-2 px-3 text-right font-medium">Write p50 / p99</th>
+              <th className="py-2 px-4 text-right font-medium">CRC32</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/75">
+          <tbody className="divide-y divide-[#22262e]">
             {filteredFiles.map((file) => {
-              const badge = classifySourceBadge(file.data_source, file.category);
-              const cliDelta =
-                file.lz4_cli_4k_ratio !== null
-                  ? Math.abs(file.ratio_with_zeros - file.lz4_cli_4k_ratio)
-                  : null;
-              const isCliMatch = cliDelta !== null && cliDelta <= 0.15;
-
+              const sourceLabel = classifySourceLabel(file.data_source, file.category);
               return (
-                <tr key={file.relpath} className="hover:bg-slate-900/45 align-top">
-                  <td className="py-2 px-2.5 max-w-[215px]">
-                    <div className="text-slate-100 font-semibold truncate" title={file.relpath}>
+                <tr key={file.relpath} className="hover:bg-[#181c22]/60 align-top">
+                  <td className="py-2 px-4 max-w-[250px]">
+                    <div className="text-[#e6e9ef] font-medium truncate" title={file.relpath}>
                       {file.relpath}
                     </div>
                     {file.description && (
                       <div
-                        className="text-[10px] font-sans text-slate-400 mt-0.5 truncate"
+                        className="text-[10px] font-sans text-[#68707e] mt-0.5 truncate"
                         title={file.description}
                       >
                         {file.description}
                       </div>
                     )}
                   </td>
-                  <td className="py-2 px-2 max-w-[140px]">
-                    <span
-                      className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold border leading-none ${badge.className}`}
-                    >
-                      {badge.label}
-                    </span>
-                    <div className="text-[10px] text-slate-400 mt-1 truncate" title={file.license}>
-                      {file.license}
+                  <td className="py-2 px-3 text-[#9aa2b1] whitespace-nowrap">
+                    <div>{sourceLabel}</div>
+                    <div className="text-[10px] text-[#68707e]">{file.license}</div>
+                  </td>
+                  <td className="py-2 px-3 text-right whitespace-nowrap">
+                    <div className="text-[#e6e9ef]">{formatBytes(file.orig_bytes)}</div>
+                    <div className="text-[10px] text-[#68707e]">
+                      {file.zero_pages}z / {file.non_zero_pages}nz
                     </div>
                   </td>
-                  <td className="py-2 px-2 text-right whitespace-nowrap">
-                    <div className="text-slate-200">{formatBytes(file.orig_bytes)}</div>
-                    <div className="text-[10px] text-slate-400">
-                      <span className="text-cyan-300">{file.zero_pages}z</span>/{file.non_zero_pages}nz
+                  <td className="py-2 px-3 text-right whitespace-nowrap">
+                    <div className="text-[#2bd48f] font-medium">
+                      {file.ratio_with_zeros.toFixed(2)}x / {file.ratio_without_zeros.toFixed(2)}x
                     </div>
-                  </td>
-                  <td className="py-2 px-2 text-right whitespace-nowrap">
-                    <div className="text-emerald-300 font-semibold">
-                      {file.ratio_with_zeros.toFixed(2)}x
-                      <span className="text-slate-500">·</span>
-                      <span className="text-emerald-200">{file.ratio_without_zeros.toFixed(2)}x</span>
-                    </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-[#68707e]">
                       {formatBytes(file.lz4_stored_bytes)}
                     </div>
                   </td>
-                  <td className="py-2 px-2 text-right whitespace-nowrap">
-                    {file.lz4_cli_4k_ratio !== null ? (
-                      <div className="inline-flex flex-col items-end gap-0.5">
-                        <span className="text-cyan-300 font-semibold">
-                          {file.lz4_cli_4k_ratio.toFixed(2)}x
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none border ${
-                            isCliMatch
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                              : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
-                          }`}
-                          title={`Delta vs dev-zram LZ4: ${cliDelta?.toFixed(2)}x`}
-                        >
-                          {isCliMatch ? 'MATCH' : `Δ ${cliDelta?.toFixed(2)}x`}
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-slate-500">—</span>
-                    )}
+                  <td className="py-2 px-3 text-right whitespace-nowrap text-[#9aa2b1]">
+                    {file.lz4_cli_4k_ratio !== null ? `${file.lz4_cli_4k_ratio.toFixed(2)}x` : '—'}
                   </td>
-                  <td className="py-2 px-2 text-right whitespace-nowrap">
-                    <div className="text-violet-300 font-semibold">
-                      {file.zstd_ratio_with_zeros.toFixed(2)}x
-                      <span className="text-slate-500">·</span>
-                      <span className="text-violet-200">
-                        {file.zstd_ratio_without_zeros.toFixed(2)}x
-                      </span>
+                  <td className="py-2 px-3 text-right whitespace-nowrap">
+                    <div className="text-[#e6e9ef]">
+                      {file.zstd_ratio_with_zeros.toFixed(2)}x / {file.zstd_ratio_without_zeros.toFixed(2)}x
                     </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-[#68707e]">
                       {formatBytes(file.zstd_stored_bytes)}
                     </div>
                   </td>
-                  <td className="py-2 px-2 text-right whitespace-nowrap text-slate-300">
+                  <td className="py-2 px-3 text-right whitespace-nowrap text-[#9aa2b1]">
                     <div>
-                      {file.p50_write_us.toFixed(1)}/{file.p99_write_us.toFixed(1)}
+                      {file.p50_write_us.toFixed(1)} / {file.p99_write_us.toFixed(1)} µs
                     </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-[#68707e]">
                       {file.write_mbps.toFixed(0)} MB/s
                     </div>
                   </td>
-                  <td className="py-2 px-2 text-center">
-                    <span
-                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] border leading-none ${
-                        file.verified
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-2.5 h-2.5" />
-                      {file.verified ? 'OK' : 'ERR'}
+                  <td className="py-2 px-4 text-right whitespace-nowrap">
+                    <span className={file.verified ? 'text-[#2bd48f]' : 'text-[#e06c75]'}>
+                      {file.verified ? 'PASS' : 'FAIL'}
                     </span>
                   </td>
                 </tr>

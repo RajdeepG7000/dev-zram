@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { Calculator, Car, Cpu } from 'lucide-react';
 import type { RealDataBenchReport } from '../types/zram.ts';
 import {
   computeEcuMemorySavings,
@@ -13,16 +12,16 @@ interface EcuMemoryCalculatorProps {
 }
 
 const TARGET_PRESETS_MB = [
-  { mb: 32, label: '32 MB · Zonal Gateway' },
-  { mb: 128, label: '128 MB · ADAS Logger' },
-  { mb: 512, label: '512 MB · Digital Cockpit' },
-  { mb: 1024, label: '1 GB · Robotics Controller' },
-  { mb: 2048, label: '2 GB · Domain ECU' },
+  { mb: 32, label: '32 MB · Zonal' },
+  { mb: 128, label: '128 MB · ADAS' },
+  { mb: 512, label: '512 MB · Cockpit' },
+  { mb: 1024, label: '1 GB · Robotics' },
+  { mb: 2048, label: '2 GB · Domain' },
 ];
 
 const WORKLOAD_PRESETS: { name: string; weights: RealWorkloadWeights }[] = [
   {
-    name: 'Automotive Cockpit + Logs',
+    name: 'Cockpit + logs',
     weights: {
       qnx_slog2: 25,
       qnx_traces: 20,
@@ -33,7 +32,7 @@ const WORKLOAD_PRESETS: { name: string; weights: RealWorkloadWeights }[] = [
     },
   },
   {
-    name: 'ADAS + CAN Diagnostics',
+    name: 'ADAS + CAN',
     weights: {
       qnx_slog2: 20,
       qnx_traces: 25,
@@ -44,7 +43,7 @@ const WORKLOAD_PRESETS: { name: string; weights: RealWorkloadWeights }[] = [
     },
   },
   {
-    name: 'Physical AI Robotics',
+    name: 'Robotics telemetry',
     weights: {
       qnx_slog2: 15,
       qnx_traces: 15,
@@ -55,7 +54,7 @@ const WORKLOAD_PRESETS: { name: string; weights: RealWorkloadWeights }[] = [
     },
   },
   {
-    name: 'Heavy Camera Media (Control)',
+    name: 'Camera-heavy (control)',
     weights: {
       qnx_slog2: 10,
       qnx_traces: 10,
@@ -67,17 +66,13 @@ const WORKLOAD_PRESETS: { name: string; weights: RealWorkloadWeights }[] = [
   },
 ];
 
-const SLIDER_META: {
-  key: RealWorkloadKey;
-  shortLabel: string;
-  colorClass: string;
-}[] = [
-  { key: 'qnx_slog2', shortLabel: 'QNX 8.0 slog2 System Logs', colorClass: 'accent-emerald-400' },
-  { key: 'qnx_traces', shortLabel: 'QNX 8.0 Kernel Traces (.kev / text)', colorClass: 'accent-teal-400' },
-  { key: 'qnx_binaries_cores', shortLabel: 'QNX 8.0 ELF Binaries & Core Dumps', colorClass: 'accent-sky-400' },
-  { key: 'public_can_bus', shortLabel: 'Automotive CAN Bus Logs (Public)', colorClass: 'accent-cyan-400' },
-  { key: 'robotics_telemetry', shortLabel: 'Robot Arm Telemetry (HF LeRobot)', colorClass: 'accent-violet-400' },
-  { key: 'control_media', shortLabel: 'Compressed Camera Media (~1.0x Control)', colorClass: 'accent-amber-400' },
+const SLIDER_META: { key: RealWorkloadKey; shortLabel: string }[] = [
+  { key: 'qnx_slog2', shortLabel: 'QNX 8.0 slog2 system logs' },
+  { key: 'qnx_traces', shortLabel: 'QNX 8.0 kernel traces (.kev / text)' },
+  { key: 'qnx_binaries_cores', shortLabel: 'QNX 8.0 ELF binaries & core dumps' },
+  { key: 'public_can_bus', shortLabel: 'Automotive CAN bus logs (public)' },
+  { key: 'robotics_telemetry', shortLabel: 'Robot arm telemetry (HF LeRobot)' },
+  { key: 'control_media', shortLabel: 'Compressed camera media (~1.0x control)' },
 ];
 
 export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realData }) => {
@@ -105,87 +100,79 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
 
   return (
     <section
-      aria-label="Automotive and Robotics ECU Memory Calculator"
-      className="rounded-2xl border border-slate-800/90 bg-[#0b1220] p-5"
+      aria-label="ECU arena sizing calculator"
+      className="border border-[#22262e] bg-[#121519] rounded-[2px]"
     >
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-slate-800/80">
+      <div className="px-4 py-3 border-b border-[#22262e] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Calculator className="w-4 h-4 text-cyan-400" />
-            <h2 className="text-base font-semibold text-slate-100">
-              Automotive &amp; Robotics ECU DRAM Sizing Calculator
-            </h2>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
-              Driven by Real-Data Ratios ({includeZeros ? 'with zeros' : 'non-zero pages'})
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Because <code className="text-slate-200">dev-zram</code> pre-allocates its fixed <code className="text-slate-200">mmap</code> arena upfront (like <code className="text-slate-200">devb-ram</code>), project <strong className="text-slate-200">Effective Capacity per Reserved MiB</strong> (and smaller upfront RAM carve-out needed) across <code className="text-slate-300">32 MB</code>–<code className="text-slate-300">2 GB</code> using real QNX 8.0 QEMU + KVM ratios.
+          <h2 className="text-sm font-semibold text-[#e6e9ef]">
+            ECU upfront arena sizing calculator
+          </h2>
+          <p className="text-xs text-[#9aa2b1] mt-0.5">
+            Projects the upfront <code>mmap</code> reservation required to hold a given logical dataset, derived from measured QNX 8.0 real-data category ratios and 12-class slab accounting.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-          <div className="inline-flex rounded-md border border-slate-700 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
+          <div className="inline-flex border border-[#22262e]">
             <button
               type="button"
               onClick={() => setTier('lz4')}
-              className={`px-2.5 py-1 cursor-pointer transition ${
+              className={`px-2.5 py-1 cursor-pointer transition-colors ${
                 tier === 'lz4'
-                  ? 'bg-emerald-500/25 text-emerald-200 font-semibold'
-                  : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#e6e9ef] text-[#0c0e11] font-semibold'
+                  : 'bg-[#080a0d] text-[#9aa2b1] hover:text-[#e6e9ef]'
               }`}
             >
-              LZ4 Immediate
+              LZ4 fast
             </button>
             <button
               type="button"
               onClick={() => setTier('zstd')}
-              className={`px-2.5 py-1 cursor-pointer transition border-l border-slate-700 ${
+              className={`px-2.5 py-1 cursor-pointer transition-colors border-l border-[#22262e] ${
                 tier === 'zstd'
-                  ? 'bg-violet-500/25 text-violet-200 font-semibold'
-                  : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#e6e9ef] text-[#0c0e11] font-semibold'
+                  : 'bg-[#080a0d] text-[#9aa2b1] hover:text-[#e6e9ef]'
               }`}
             >
-              Zstd-L3 Idle
+              Zstd-L3 idle
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => setIncludeZeros((v) => !v)}
-            className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-400/50 cursor-pointer"
+            className="px-2.5 py-1 border border-[#22262e] bg-[#080a0d] text-[#9aa2b1] hover:border-[#343a46] hover:text-[#e6e9ef] cursor-pointer"
           >
-            {includeZeros ? 'Mode: With Zeros' : 'Mode: Without Zeros'}
+            {includeZeros ? 'Zero pages: included' : 'Zero pages: excluded'}
           </button>
         </div>
       </div>
 
-      {/* Workload Mix Presets */}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs font-mono">
+      {/* Presets Strip */}
+      <div className="px-4 py-2 border-b border-[#22262e] bg-[#080a0d] flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+        <span className="text-[#68707e] mr-1">Mix preset:</span>
         {WORKLOAD_PRESETS.map((preset) => (
           <button
             key={preset.name}
             type="button"
             onClick={() => setWeights(preset.weights)}
-            className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-200 transition cursor-pointer"
+            className="px-2 py-0.5 border border-[#22262e] bg-[#121519] text-[#9aa2b1] hover:border-[#343a46] hover:text-[#e6e9ef] cursor-pointer"
           >
             {preset.name}
           </button>
         ))}
       </div>
 
-      <div className="mt-4 grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-6 space-y-4">
-          <div className="rounded-xl bg-[#080e1a] border border-slate-800 p-4 space-y-3">
+      <div className="grid grid-cols-1 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-[#22262e]">
+        {/* Left: Sliders */}
+        <div className="xl:col-span-6 p-4 space-y-4">
+          <div className="space-y-2.5 pb-4 border-b border-[#22262e]">
             <div className="flex items-center justify-between">
-              <label
-                htmlFor="ecu-ram-slider"
-                className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5"
-              >
-                <Car className="w-3.5 h-3.5 text-cyan-400" />
-                ECU /dev/zram0 Logical Target
+              <label htmlFor="ecu-ram-slider" className="text-xs font-medium text-[#e6e9ef]">
+                Target logical capacity
               </label>
-              <span className="text-base font-bold font-mono text-cyan-300">
+              <span className="text-sm font-semibold font-mono text-[#e6e9ef]">
                 {targetMb >= 1024
                   ? `${(targetMb / 1024).toFixed(2)} GB (${targetMb} MB)`
                   : `${targetMb} MB`}
@@ -200,19 +187,19 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
               step={16}
               value={targetMb}
               onChange={(e) => setTargetMb(Number(e.target.value))}
-              className="w-full h-2 rounded-lg bg-slate-800 accent-cyan-400 cursor-pointer"
+              className="w-full h-1.5 bg-[#080a0d] accent-[#2bd48f] cursor-pointer"
             />
 
-            <div className="flex flex-wrap gap-1.5 pt-1">
+            <div className="flex flex-wrap gap-1 pt-0.5">
               {TARGET_PRESETS_MB.map((preset) => (
                 <button
                   key={preset.mb}
                   type="button"
                   onClick={() => setTargetMb(preset.mb)}
-                  className={`px-2 py-1 rounded text-[11px] font-mono border transition cursor-pointer ${
+                  className={`px-2 py-0.5 text-[11px] font-mono border cursor-pointer ${
                     targetMb === preset.mb
-                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
-                      : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-600'
+                      ? 'bg-[#181c22] text-[#2bd48f] border-[#2bd48f]'
+                      : 'bg-[#080a0d] text-[#9aa2b1] border-[#22262e] hover:border-[#343a46]'
                   }`}
                 >
                   {preset.label}
@@ -221,13 +208,13 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#080e1a] border border-slate-800 p-4 space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold uppercase tracking-wider text-slate-300">
-                Real-Data Workload Mix (Auto-Normalized to 100%)
+              <span className="font-medium text-[#e6e9ef]">
+                Category mix (normalized to 100%)
               </span>
-              <span className="font-mono text-slate-400">
-                {tier === 'zstd' ? 'Zstd-L3 Ratio' : 'LZ4 Ratio'}
+              <span className="font-mono text-[11px] text-[#68707e]">
+                {tier === 'zstd' ? 'Zstd-L3' : 'LZ4'}
               </span>
             </div>
 
@@ -237,10 +224,10 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
                 return (
                   <div key={meta.key} className="space-y-0.5">
                     <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-slate-300">{meta.shortLabel}</span>
-                      <span className="text-slate-400">
-                        <strong className="text-slate-100">{slice.weightPct.toFixed(0)}%</strong> ·{' '}
-                        <span className="text-cyan-300">{slice.measuredRatio.toFixed(2)}x</span>
+                      <span className="font-sans text-[#9aa2b1]">{meta.shortLabel}</span>
+                      <span className="text-[#e6e9ef]">
+                        {slice.weightPct.toFixed(0)}% ·{' '}
+                        <span className="text-[#9aa2b1]">{slice.measuredRatio.toFixed(2)}x</span>
                       </span>
                     </div>
                     <input
@@ -256,7 +243,7 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
                           [meta.key]: Number(e.target.value),
                         }))
                       }
-                      className={`w-full h-1.5 rounded-lg bg-slate-800 cursor-pointer ${meta.colorClass}`}
+                      className="w-full h-1 bg-[#080a0d] accent-[#9aa2b1] cursor-pointer"
                     />
                   </div>
                 );
@@ -265,105 +252,94 @@ export const EcuMemoryCalculator: React.FC<EcuMemoryCalculatorProps> = ({ realDa
           </div>
         </div>
 
-        <div className="xl:col-span-6 rounded-xl bg-[#080e1a] border border-slate-800 p-4 flex flex-col justify-between space-y-4">
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3.5">
-                <div className="text-[11px] font-medium text-emerald-200/80">
-                  Upfront Carve-Out Avoided
-                </div>
-                <div className="mt-1 text-2xl font-bold font-mono text-emerald-400">
+        {/* Right: Projected Arena Readout & Breakdown Table */}
+        <div className="xl:col-span-6 flex flex-col justify-between">
+          <div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 border-b border-[#22262e] divide-y sm:divide-y-0 sm:divide-x divide-[#22262e] font-mono">
+              <div className="p-3.5">
+                <div className="text-[11px] font-sans text-[#9aa2b1]">Upfront RAM avoided</div>
+                <div className="mt-1 text-xl font-semibold text-[#2bd48f]">
                   {result.dramSavedMb.toFixed(1)} MB
                 </div>
-                <div className="mt-0.5 text-xs font-mono text-emerald-300/90">
-                  {result.dramSavedPct.toFixed(1)}% Smaller Arena vs Uncompressed
+                <div className="mt-0.5 text-[11px] text-[#68707e]">
+                  {result.dramSavedPct.toFixed(1)}% smaller vs. devb-ram
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Reserved Arena Needed
-                </div>
-                <div className="mt-1 text-xl font-bold font-mono text-slate-100">
+              <div className="p-3.5">
+                <div className="text-[11px] font-sans text-[#9aa2b1]">Arena required</div>
+                <div className="mt-1 text-lg font-semibold text-[#e6e9ef]">
                   {formatMbOrGb(result.totalPhysicalFootprintMb)}
                 </div>
-                <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                  Incl. {result.metadataOverheadMb.toFixed(2)} MB 12-class slab + slot table
+                <div className="mt-0.5 text-[11px] text-[#68707e]">
+                  incl. {result.metadataOverheadMb.toFixed(2)} MB slab/slots
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Effective Capacity / MiB
-                </div>
-                <div className="mt-1 text-xl font-bold font-mono text-cyan-300">
+              <div className="p-3.5">
+                <div className="text-[11px] font-sans text-[#9aa2b1]">Effective density</div>
+                <div className="mt-1 text-lg font-semibold text-[#e6e9ef]">
                   {result.effectiveRatio.toFixed(2)}x
                 </div>
-                <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                  {tier.toUpperCase()} · {includeZeros ? 'incl. zeros' : 'non-zero only'}
+                <div className="mt-0.5 text-[11px] text-[#68707e]">
+                  {tier.toUpperCase()} · {includeZeros ? 'w/ zeros' : 'non-zero'}
                 </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-xs font-mono">
-                <span className="text-slate-300">
-                  Reserved Arena Footprint ({footprintSharePct.toFixed(1)}%)
+            <div className="px-4 py-3 border-b border-[#22262e] space-y-1.5">
+              <div className="flex justify-between text-[11px] font-mono">
+                <span className="text-[#9aa2b1]">
+                  Arena footprint ({footprintSharePct.toFixed(1)}%)
                 </span>
-                <span className="text-emerald-400">
-                  Capacity Gain vs 1:1 devb-ram ({result.dramSavedPct.toFixed(1)}%)
+                <span className="text-[#2bd48f]">
+                  Headroom vs. 1:1 raw ({result.dramSavedPct.toFixed(1)}%)
                 </span>
               </div>
-              <div className="h-3.5 w-full rounded-full bg-emerald-950/60 border border-emerald-500/30 overflow-hidden flex">
+              <div className="h-2 w-full bg-[#080a0d] border border-[#22262e]">
                 <div
-                  className="h-full bg-gradient-to-r from-sky-500 via-cyan-400 to-violet-400 transition-all duration-150"
+                  className="h-full bg-[#2bd48f]"
                   style={{ width: `${footprintSharePct}%` }}
                 />
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-800/90">
-              <table className="w-full text-left border-collapse text-xs font-mono">
-                <thead>
-                  <tr className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                    <th className="py-2 px-3">Real-Data Category</th>
-                    <th className="py-2 px-2 text-right">Ratio</th>
-                    <th className="py-2 px-2 text-right">Logical</th>
-                    <th className="py-2 px-2 text-right">DRAM</th>
-                    <th className="py-2 px-3 text-right">Saved</th>
+            <table className="w-full text-left border-collapse text-[11px] font-mono">
+              <thead>
+                <tr className="bg-[#080a0d] text-[#9aa2b1] border-b border-[#22262e]">
+                  <th className="py-2 px-4 font-medium">Category</th>
+                  <th className="py-2 px-2 text-right font-medium">Ratio</th>
+                  <th className="py-2 px-2 text-right font-medium">Logical</th>
+                  <th className="py-2 px-2 text-right font-medium">Arena</th>
+                  <th className="py-2 px-4 text-right font-medium">Avoided</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#22262e]">
+                {result.slices.map((s) => (
+                  <tr key={s.name} className="hover:bg-[#181c22]/50">
+                    <td className="py-1.5 px-4 text-[#e6e9ef] font-sans">
+                      <div>{s.label}</div>
+                    </td>
+                    <td className="py-1.5 px-2 text-right text-[#9aa2b1]">
+                      {s.measuredRatio.toFixed(2)}x
+                    </td>
+                    <td className="py-1.5 px-2 text-right text-[#9aa2b1]">
+                      {s.logicalMb.toFixed(1)} MB
+                    </td>
+                    <td className="py-1.5 px-2 text-right text-[#e6e9ef]">
+                      {s.physicalMb.toFixed(1)} MB
+                    </td>
+                    <td className="py-1.5 px-4 text-right text-[#2bd48f]">
+                      {s.savedMb.toFixed(1)} MB
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {result.slices.map((s) => (
-                    <tr key={s.name} className="hover:bg-slate-900/40">
-                      <td className="py-1.5 px-3 text-slate-200">
-                        <div>{s.label}</div>
-                        <div className="text-[10px] text-slate-500">{s.sourceBadge}</div>
-                      </td>
-                      <td className="py-1.5 px-2 text-right text-cyan-300">
-                        {s.measuredRatio.toFixed(2)}x
-                      </td>
-                      <td className="py-1.5 px-2 text-right text-slate-300">
-                        {s.logicalMb.toFixed(1)} MB
-                      </td>
-                      <td className="py-1.5 px-2 text-right text-sky-300">
-                        {s.physicalMb.toFixed(1)} MB
-                      </td>
-                      <td className="py-1.5 px-3 text-right text-emerald-400">
-                        {s.savedMb.toFixed(1)} MB
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </table>
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-2 border-t border-slate-800/80">
-            <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span>
-              Ratios derived strictly by exact real-data category on QNX 8.0 QEMU + KVM + fixed 12-class zero-malloc slab & slot-table accounting (compressed camera media stays ~1.00x).
-            </span>
+          <div className="px-4 py-2 border-t border-[#22262e] bg-[#080a0d] text-[11px] font-mono text-[#68707e]">
+            Camera media stays at ~1.00x; capacity gains come from logs, traces, CAN frames, and binaries.
           </div>
         </div>
       </div>

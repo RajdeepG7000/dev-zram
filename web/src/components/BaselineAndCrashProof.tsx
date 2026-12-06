@@ -1,14 +1,4 @@
 import React from 'react';
-import {
-  CheckCircle2,
-  Cpu,
-  HardDrive,
-  Scale,
-  ShieldAlert,
-  ShieldCheck,
-  TerminalSquare,
-  Zap,
-} from 'lucide-react';
 import type {
   ParsedBaselineDataset,
   ParsedCrashIsolationDataset,
@@ -32,32 +22,28 @@ export const BaselineAndCrashProof: React.FC<BaselineAndCrashProofProps> = ({
 
   return (
     <section
-      aria-label="devb-ram Baseline Comparison and SIGKILL Crash-Restart Proof"
-      className="grid grid-cols-1 xl:grid-cols-12 gap-5"
+      aria-label="Baseline comparison and crash isolation proof"
+      className="grid grid-cols-1 xl:grid-cols-12 gap-4"
     >
-      {/* LEFT CARD: 16 MiB devb-ram vs 16 MiB dev-zram */}
-      <div className="xl:col-span-7 rounded-2xl border border-emerald-500/35 bg-[#0b1220] p-5 flex flex-col justify-between space-y-4">
-        <div className="space-y-4">
-          <div className="pb-3.5 border-b border-slate-800/80">
-            <div className="flex flex-wrap items-center gap-2">
-              <Scale className="w-4 h-4 text-emerald-400" />
-              <h2 className="text-base font-semibold text-slate-100">
-                16 MiB <code className="text-slate-300">devb-ram</code> vs 16 MiB{' '}
-                <code className="text-emerald-300">dev-zram</code>
+      {/* LEFT PANEL: 16 MiB devb-ram vs 16 MiB dev-zram */}
+      <div className="xl:col-span-7 border border-[#22262e] bg-[#121519] rounded-[2px] flex flex-col justify-between">
+        <div>
+          <div className="px-4 py-3 border-b border-[#22262e] flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[#e6e9ef]">
+                Same 16 MiB reserved RAM: stock <code>devb-ram</code> vs. <code>dev-zram</code>
               </h2>
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35">
-                Measured on {base.measured_on}
-              </span>
+              <p className="text-xs text-[#9aa2b1] mt-0.5">
+                Both drivers reserve {base.physical_ram_reservation_mib.toFixed(1)} MiB upfront. Measured logical capacity at{' '}
+                <code className="text-[#e6e9ef]">ENOSPC</code> alongside 8 MiB <code className="text-[#e6e9ef]">ClockCycles()</code> throughput cost.
+              </p>
             </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Both reserve <strong className="text-slate-200">{base.physical_ram_reservation_mib.toFixed(1)} MiB</strong> of physical RAM upfront. Measured fill-to-
-              <code className="text-slate-300">ENOSPC</code> Effective Capacity per Reserved MiB alongside honest 8 MiB{' '}
-              <code className="text-slate-300">ClockCycles()</code> throughput &amp; latency cost.
-            </p>
+            <span className="text-[11px] font-mono text-[#68707e]">
+              {base.measured_on}
+            </span>
           </div>
 
-          {/* Capacity Fill-to-ENOSPC Comparison Bars */}
-          <div className="space-y-3">
+          <div className="divide-y divide-[#22262e]">
             {workloads.map((w) => {
               const cap = w.capacity_in_16mib_ram;
               const tp = w.throughput_8mib;
@@ -66,109 +52,106 @@ export const BaselineAndCrashProof: React.FC<BaselineAndCrashProofProps> = ({
               const zramPct = Math.min(100, (cap.dev_zram_logical_mib / maxMib) * 100);
 
               return (
-                <div
-                  key={w.workload}
-                  className="rounded-xl border border-slate-800/90 bg-[#080e1a] p-3.5 space-y-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div key={w.workload} className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div>
-                      <span className="text-xs font-mono font-semibold text-slate-100">
+                      <span className="text-xs font-mono font-semibold text-[#e6e9ef]">
                         {w.workload}
                       </span>
-                      <p className="text-[11px] text-slate-400">{w.description}</p>
+                      <span className="text-xs text-[#9aa2b1] ml-2">{w.description}</span>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/45">
-                      {cap.capacity_multiplier.toFixed(2)}x Capacity / MiB
+                    <span className="text-xs font-mono font-semibold text-[#2bd48f]">
+                      {cap.capacity_multiplier.toFixed(2)}x logical data / MiB
                     </span>
                   </div>
 
                   {/* Fill-to-ENOSPC Bars */}
                   <div className="space-y-1.5 font-mono text-[11px]">
-                    <div className="grid grid-cols-[5.6rem_1fr_6.2rem] items-center gap-2">
-                      <span className="text-slate-400">devb-ram</span>
-                      <div className="h-2.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                    <div className="grid grid-cols-[5.5rem_1fr_5.8rem] items-center gap-3">
+                      <span className="text-[#9aa2b1]">devb-ram</span>
+                      <div className="h-2 bg-[#080a0d] border border-[#22262e]">
                         <div
-                          className="h-full bg-slate-500 rounded-full"
+                          className="h-full bg-[#4b5362]"
                           style={{ width: `${devbPct}%` }}
                         />
                       </div>
-                      <span className="text-right text-slate-300">
+                      <span className="text-right text-[#9aa2b1]">
                         {cap.devb_ram_logical_mib.toFixed(2)} MiB
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-[5.6rem_1fr_6.2rem] items-center gap-2">
-                      <span className="text-emerald-300 font-semibold">dev-zram</span>
-                      <div className="h-2.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                    <div className="grid grid-cols-[5.5rem_1fr_5.8rem] items-center gap-3">
+                      <span className="text-[#e6e9ef] font-medium">dev-zram</span>
+                      <div className="h-2 bg-[#080a0d] border border-[#22262e]">
                         <div
-                          className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full"
+                          className="h-full bg-[#2bd48f]"
                           style={{ width: `${zramPct}%` }}
                         />
                       </div>
-                      <span className="text-right text-emerald-300 font-bold">
+                      <span className="text-right text-[#e6e9ef] font-semibold">
                         {cap.dev_zram_logical_mib.toFixed(2)} MiB
                       </span>
                     </div>
                   </div>
 
-                  {/* Honest 8 MiB Throughput & Latency Cost Table */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1.5 border-t border-slate-800/75 text-[11px] font-mono">
-                    <div className="rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5">
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>8 MiB Write Cost</span>
-                        <span
+                  {/* 8 MiB Throughput & Latency Cost Readout */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 border border-[#22262e] bg-[#080a0d] divide-y sm:divide-y-0 sm:divide-x divide-[#22262e] text-[11px] font-mono">
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[#9aa2b1]">8 MiB write</div>
+                        <div className="text-[#e6e9ef] mt-0.5">
+                          {tp.devb_ram.write_mb_s.toFixed(1)} → {tp.dev_zram.write_mb_s.toFixed(1)} MB/s
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div
                           className={
                             tp.write_throughput_delta_pct >= 0
-                              ? 'text-emerald-300 font-bold'
-                              : 'text-amber-300 font-bold'
+                              ? 'text-[#2bd48f]'
+                              : 'text-[#e0a458]'
                           }
                         >
                           {tp.write_throughput_delta_pct >= 0 ? '+' : ''}
-                          {tp.write_throughput_delta_pct.toFixed(2)}%
-                        </span>
-                      </div>
-                      <div className="text-slate-200 mt-0.5">
-                        {tp.devb_ram.write_mb_s.toFixed(1)} →{' '}
-                        <strong className="text-cyan-300">{tp.dev_zram.write_mb_s.toFixed(1)} MB/s</strong>
-                      </div>
-                      <div className="text-[10px] text-slate-500">
-                        p50 {tp.devb_ram.p50_write_us.toFixed(1)}→{tp.dev_zram.p50_write_us.toFixed(1)} µs · p99{' '}
-                        {tp.dev_zram.p99_write_us.toFixed(1)} µs
+                          {tp.write_throughput_delta_pct.toFixed(1)}%
+                        </div>
+                        <div className="text-[10px] text-[#68707e]">
+                          p50 {tp.dev_zram.p50_write_us.toFixed(1)} · p99 {tp.dev_zram.p99_write_us.toFixed(1)} µs
+                        </div>
                       </div>
                     </div>
 
-                    <div className="rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5">
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>8 MiB Read Cost</span>
-                        <span
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[#9aa2b1]">8 MiB read</div>
+                        <div className="text-[#e6e9ef] mt-0.5">
+                          {tp.devb_ram.read_mb_s.toFixed(1)} → {tp.dev_zram.read_mb_s.toFixed(1)} MB/s
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div
                           className={
                             tp.read_throughput_delta_pct >= 0
-                              ? 'text-emerald-300 font-bold'
-                              : 'text-amber-300 font-bold'
+                              ? 'text-[#2bd48f]'
+                              : 'text-[#e0a458]'
                           }
                         >
                           {tp.read_throughput_delta_pct >= 0 ? '+' : ''}
-                          {tp.read_throughput_delta_pct.toFixed(2)}%
-                        </span>
-                      </div>
-                      <div className="text-slate-200 mt-0.5">
-                        {tp.devb_ram.read_mb_s.toFixed(1)} →{' '}
-                        <strong className="text-cyan-300">{tp.dev_zram.read_mb_s.toFixed(1)} MB/s</strong>
-                      </div>
-                      <div className="text-[10px] text-slate-500">
-                        p50 {tp.devb_ram.p50_read_us.toFixed(1)}→{tp.dev_zram.p50_read_us.toFixed(1)} µs · p99{' '}
-                        {tp.dev_zram.p99_read_us.toFixed(1)} µs
+                          {tp.read_throughput_delta_pct.toFixed(1)}%
+                        </div>
+                        <div className="text-[10px] text-[#68707e]">
+                          p50 {tp.dev_zram.p50_read_us.toFixed(1)} · p99 {tp.dev_zram.p99_read_us.toFixed(1)} µs
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-[#68707e]">
                     <span>
-                      ENOSPC slab fill: {formatBytes(cap.zram_slab_used_bytes_at_enospc)} /{' '}
-                      {formatBytes(cap.zram_slab_arena_bytes, 0)} (99.9%)
+                      slab occupancy at ENOSPC: {formatBytes(cap.zram_slab_used_bytes_at_enospc)} /{' '}
+                      {formatBytes(cap.zram_slab_arena_bytes, 0)}
                     </span>
-                    <span className="text-emerald-400">
-                      runtime_malloc_calls = {cap.zram_runtime_malloc_calls} · CRC32 OK
+                    <span>
+                      runtime_malloc_calls = {cap.zram_runtime_malloc_calls} · CRC32 verified
                     </span>
                   </div>
                 </div>
@@ -177,137 +160,117 @@ export const BaselineAndCrashProof: React.FC<BaselineAndCrashProofProps> = ({
           </div>
         </div>
 
-        <div className="pt-2 border-t border-slate-800/80 flex items-center gap-2 text-[11px] font-mono text-slate-400">
-          <HardDrive className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span className="truncate" title={`${base.drivers.devb_ram} vs ${base.drivers.dev_zram}`}>
-            Zero-alloc trade-off: 1.70x–2.92x capacity inside identical 16 MiB RAM for ~10–20% CPU compression cost.
-          </span>
+        <div className="px-4 py-2 border-t border-[#22262e] bg-[#080a0d] text-[11px] font-mono text-[#9aa2b1]">
+          Summary: 1.70x–2.92x more stored data inside the same 16 MiB upfront reservation at ~10–20% CPU codec cost.
         </div>
       </div>
 
-      {/* RIGHT CARD: 2x SIGKILL Crash-Restart Fault Isolation + Native QNX Unit Tests */}
-      <div className="xl:col-span-5 rounded-2xl border border-amber-500/35 bg-[#0b1220] p-5 flex flex-col justify-between space-y-4">
-        <div className="space-y-4">
-          <div className="pb-3.5 border-b border-slate-800/80">
-            <div className="flex flex-wrap items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-400" />
-              <h2 className="text-base font-semibold text-slate-100">
-                Microkernel <code className="text-amber-300">2× SIGKILL</code> Crash-Restart Proof
+      {/* RIGHT PANEL: 2x SIGKILL Crash-Restart Fault Isolation + Native QNX Unit Tests */}
+      <div className="xl:col-span-5 border border-[#22262e] bg-[#121519] rounded-[2px] flex flex-col justify-between">
+        <div>
+          <div className="px-4 py-3 border-b border-[#22262e] flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[#e6e9ef]">
+                Process fault containment (2× <code>SIGKILL</code> mid-write)
               </h2>
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/45 font-semibold">
-                <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                kernel_panic: {fi.kernel_panic ? 'true' : 'false'}
-              </span>
+              <p className="text-xs text-[#9aa2b1] mt-0.5">
+                Forced kills of user-space <code className="text-[#e6e9ef]">dev-zram</code> while Core 1 ran a Priority-{crash.topology.rt_prio} 500 Hz{' '}
+                <code className="text-[#e6e9ef]">mlockall()</code> loop ({crash.topology.cycles.toLocaleString()} cycles).
+              </p>
             </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Injected <strong className="text-slate-200">{fi.crashes_injected}× forced SIGKILL</strong> crashes into user-space{' '}
-              <code className="text-slate-200">dev-zram</code> while Core-1 ran a Priority-{crash.topology.rt_prio}{' '}
-              500 Hz <code className="text-cyan-300">mlockall()</code> RT control loop ({crash.topology.cycles.toLocaleString()} cycles,{' '}
-              {crash.measured_on}).
-            </p>
+            <span className="text-[11px] font-mono text-[#2bd48f]">
+              kernel_panic = {fi.kernel_panic ? 'true' : 'false'}
+            </span>
           </div>
 
-          {/* Key Crash-Recovery & Core-1 RT Impact KPIs */}
-          <div className="grid grid-cols-2 gap-2.5 font-mono">
-            <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3">
-              <div className="text-[11px] text-amber-200/80">Mean Driver Recovery</div>
-              <div className="mt-1 text-xl font-bold text-amber-300">
+          {/* 2x2 Hairline Readout Grid */}
+          <div className="grid grid-cols-2 border-b border-[#22262e] divide-x divide-y divide-[#22262e] font-mono">
+            <div className="p-3.5">
+              <div className="text-[11px] font-sans text-[#9aa2b1]">Mean respawn recovery</div>
+              <div className="mt-1 text-lg font-semibold text-[#e6e9ef]">
                 {fi.mean_restart_recovery_ms.toFixed(2)} ms
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
-                R1: {fi.restart_1_recovery_ms.toFixed(2)} ms · R2: {fi.restart_2_recovery_ms.toFixed(2)} ms
+              <div className="text-[10px] text-[#68707e] mt-0.5">
+                kill #1: {fi.restart_1_recovery_ms.toFixed(2)} ms · kill #2: {fi.restart_2_recovery_ms.toFixed(2)} ms
               </div>
             </div>
 
-            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3">
-              <div className="text-[11px] text-emerald-200/80">Core-1 500 Hz Misses</div>
-              <div className="mt-1 text-xl font-bold text-emerald-400">
+            <div className="p-3.5">
+              <div className="text-[11px] font-sans text-[#9aa2b1]">Core-1 500 Hz misses</div>
+              <div className="mt-1 text-lg font-semibold text-[#2bd48f]">
                 {rt.deadline_misses}
               </div>
-              <div className="text-[10px] text-emerald-300/80 mt-0.5">
-                {crash.topology.cycles.toLocaleString()} cycles · 0 kernel panics
+              <div className="text-[10px] text-[#68707e] mt-0.5">
+                {crash.topology.cycles.toLocaleString()} cycles · 2,000 µs budget
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-              <div className="text-[11px] text-slate-400">RT Jitter During 2× Kill</div>
-              <div className="mt-1 text-base font-bold text-cyan-300">
-                p50 {rt.p50_jitter_us.toFixed(2)} µs
+            <div className="p-3.5">
+              <div className="text-[11px] font-sans text-[#9aa2b1]">Core-1 jitter during kills</div>
+              <div className="mt-1 text-sm font-semibold text-[#e6e9ef]">
+                p50 {rt.p50_jitter_us.toFixed(2)} µs · p99 {rt.p99_jitter_us.toFixed(2)} µs
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
-                p99 {rt.p99_jitter_us.toFixed(2)} · max {rt.max_jitter_us.toFixed(2)} µs
+              <div className="text-[10px] text-[#68707e] mt-0.5">
+                max {rt.max_jitter_us.toFixed(2)} µs
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3">
-              <div className="text-[11px] text-slate-400">Post-Restart CoW Verify</div>
-              <div className="mt-1 flex items-center gap-1 text-sm font-bold text-emerald-300">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{fi.post_restart_io_verified ? 'PASS (1 µs)' : 'FAIL'}</span>
+            <div className="p-3.5">
+              <div className="text-[11px] font-sans text-[#9aa2b1]">Post-restart I/O &amp; CoW</div>
+              <div className="mt-1 text-sm font-semibold text-[#2bd48f]">
+                {fi.post_restart_io_verified ? 'Verified (1 µs snap)' : 'Failed'}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
+              <div className="text-[10px] text-[#68707e] mt-0.5">
                 malloc={fi.post_restart_runtime_malloc_calls} · {fi.client_write_batches_succeeded} batches OK
               </div>
             </div>
           </div>
 
-          {/* 3 Distinct PIDs Timeline */}
-          <div className="rounded-xl border border-slate-800 bg-[#080e1a] p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-slate-200 font-semibold flex items-center gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-amber-400" />
-                Live Process Respawn Lineage ({fi.daemon_pids.length} Distinct PIDs)
-              </span>
-              <span className="text-[10px] text-slate-400">
-                {fi.restarts_succeeded}/{fi.crashes_injected} recovered
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
-              {fi.daemon_pids.map((pid, idx) => (
-                <React.Fragment key={pid}>
-                  <span
-                    className={`px-2 py-0.5 rounded border ${
-                      idx === fi.daemon_pids.length - 1
-                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45 font-bold'
-                        : 'bg-slate-900 text-slate-300 border-slate-700'
-                    }`}
-                  >
-                    PID {pid}
-                  </span>
-                  {idx < fi.daemon_pids.length - 1 && (
-                    <span className="text-[10px] text-rose-400 font-semibold">
-                      SIGKILL →
+          {/* PID Lineage & On-Target Test Suite */}
+          <div className="p-4 space-y-3.5 font-mono text-xs">
+            <div>
+              <div className="flex items-center justify-between text-[11px] text-[#9aa2b1] font-sans mb-1.5">
+                <span>Process respawn lineage ({fi.daemon_pids.length} distinct PIDs)</span>
+                <span className="font-mono text-[#68707e]">
+                  {fi.restarts_succeeded}/{fi.crashes_injected} recovered
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 bg-[#080a0d] border border-[#22262e] px-3 py-2">
+                {fi.daemon_pids.map((pid, idx) => (
+                  <React.Fragment key={pid}>
+                    <span
+                      className={
+                        idx === fi.daemon_pids.length - 1
+                          ? 'text-[#2bd48f] font-semibold'
+                          : 'text-[#e6e9ef]'
+                      }
+                    >
+                      pid {pid}
                     </span>
-                  )}
-                </React.Fragment>
-              ))}
+                    {idx < fi.daemon_pids.length - 1 && (
+                      <span className="text-[10px] text-[#e06c75]">—[SIGKILL]→</span>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
             </div>
-          </div>
 
-          {/* Native QNX 8.0 On-Target Unit Tests (test-store-qnx) Proof Box */}
-          <div className="rounded-xl border border-violet-500/35 bg-violet-950/15 p-3.5 space-y-1.5">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="font-semibold text-violet-200 flex items-center gap-1.5">
-                <TerminalSquare className="w-3.5 h-3.5 text-violet-400" />
-                Native On-Target QNX 8.0 Unit Tests
-              </span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
-                6/6 PASS (100%)
-              </span>
-            </div>
-            <div className="text-[11px] font-mono text-slate-300">
-              <code className="text-violet-300">test-store-qnx</code> executed natively on QNX OS 8.0.0 x86_64:
-              8-thread <code className="text-slate-200">PTHREAD_PRIO_INHERIT</code> stress + 50,000-op variable-entropy slab churn (
-              <strong className="text-emerald-300">12/12 classes · runtime_malloc_calls=0</strong>).
+            <div className="border border-[#22262e] bg-[#080a0d] px-3 py-2.5 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-sans text-xs font-medium text-[#e6e9ef]">
+                  On-target QNX 8.0 unit suite (<code>test-store-qnx</code>)
+                </span>
+                <span className="text-[11px] font-semibold text-[#2bd48f]">6 / 6 PASS</span>
+              </div>
+              <p className="font-sans text-[11px] text-[#9aa2b1] leading-relaxed">
+                Executed natively on QNX OS 8.0.0 x86_64: 8-thread <code>PTHREAD_PRIO_INHERIT</code> stress and 50,000-op variable-entropy slab churn (12/12 classes, <code>runtime_malloc_calls = 0</code>).
+              </p>
             </div>
           </div>
         </div>
 
-        <div className="pt-2 border-t border-slate-800/80 flex items-center gap-2 text-[11px] font-mono text-slate-400">
-          <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <span>
-            Monolithic kernel zram faults panic the OS; QNX microkernel isolates &amp; respawns <code className="text-slate-200">dev-zram</code> in ~22 ms.
-          </span>
+        <div className="px-4 py-2 border-t border-[#22262e] bg-[#080a0d] text-[11px] font-mono text-[#9aa2b1]">
+          Kernel-mode zram faults panic the OS; QNX isolates <code>dev-zram</code> in user space and restarts it in ~22 ms.
         </div>
       </div>
     </section>

@@ -71,153 +71,254 @@ jobs:
           <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>dev-zram for QNX OS 8.0 — Studio &amp; Official Codelab</title>
+            <title>dev-zram — QNX OS 8.0 Compressed RAM Resource Manager</title>
+            <link rel="preconnect" href="https://fonts.googleapis.com">
+            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+            <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
             <style>
               :root {
                 color-scheme: dark;
-                --bg: #070b14;
-                --card: #0f172a;
-                --border: #1e293b;
-                --accent: #38bdf8;
-                --emerald: #34d399;
-                --amber: #fbbf24;
-                --text: #f8fafc;
-                --muted: #94a3b8;
+                --bg-chassis: #0c0e11;
+                --bg-panel: #121519;
+                --bg-inset: #080a0d;
+                --border-subtle: #22262e;
+                --border-strong: #343a46;
+                --fg-primary: #e6e9ef;
+                --fg-secondary: #9aa2b1;
+                --fg-muted: #68707e;
+                --signal-ok: #2bd48f;
               }
               * { box-sizing: border-box; }
               body {
                 margin: 0;
                 min-height: 100vh;
-                font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                background: radial-gradient(circle at 50% 0%, #0f243d 0%, var(--bg) 60%);
-                color: var(--text);
+                font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                background: var(--bg-chassis);
+                color: var(--fg-primary);
+                font-size: 14px;
+                line-height: 1.55;
+              }
+              .topbar {
+                border-bottom: 1px solid var(--border-subtle);
+                background: var(--bg-panel);
+                padding: 0.75rem 1.5rem;
+              }
+              .topbar-inner {
+                max-width: 960px;
+                margin: 0 auto;
                 display: flex;
-                align-items: center;
-                justify-content: center;
-                padding: 2rem 1.25rem;
+                flex-wrap: wrap;
+                align-items: baseline;
+                justify-content: space-between;
+                gap: 0.75rem;
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 12px;
+                color: var(--fg-secondary);
               }
-              main { max-width: 920px; width: 100%; }
-              .badge-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
-              .badge {
-                font-size: 0.75rem;
+              .brand {
+                color: var(--fg-primary);
                 font-weight: 600;
-                letter-spacing: 0.04em;
-                text-transform: uppercase;
-                padding: 0.3rem 0.65rem;
-                border-radius: 9999px;
-                border: 1px solid var(--border);
-                background: rgba(15, 23, 42, 0.85);
-                color: var(--accent);
+                font-size: 13px;
               }
-              .badge.emerald { color: var(--emerald); }
-              .badge.amber { color: var(--amber); }
+              main {
+                max-width: 960px;
+                margin: 0 auto;
+                padding: 2.5rem 1.5rem 3.5rem;
+              }
               h1 {
-                font-size: clamp(1.85rem, 3.6vw, 2.75rem);
-                line-height: 1.15;
-                margin: 0 0 0.85rem;
-                letter-spacing: -0.02em;
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: clamp(1.4rem, 2.5vw, 1.85rem);
+                font-weight: 600;
+                line-height: 1.25;
+                margin: 0 0 0.75rem;
+                letter-spacing: -0.01em;
               }
-              p.lead {
-                margin: 0 0 2rem;
-                color: var(--muted);
-                font-size: 1.05rem;
-                line-height: 1.6;
+              p.summary {
+                margin: 0 0 1.75rem;
+                max-width: 72ch;
+                color: var(--fg-secondary);
+                font-size: 14.5px;
               }
-              .grid {
+              .nav-grid {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-                gap: 1.25rem;
+                grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+                border: 1px solid var(--border-subtle);
+                background: var(--bg-panel);
+                margin-bottom: 2rem;
               }
-              a.card {
+              a.entry {
                 display: flex;
                 flex-direction: column;
                 justify-content: space-between;
+                padding: 1.25rem 1.35rem;
                 text-decoration: none;
                 color: inherit;
-                background: rgba(15, 23, 42, 0.9);
-                border: 1px solid var(--border);
-                border-radius: 1rem;
-                padding: 1.5rem;
-                transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+                border-bottom: 1px solid var(--border-subtle);
               }
-              a.card:hover {
-                transform: translateY(-2px);
-                border-color: var(--accent);
-                box-shadow: 0 12px 32px rgba(14, 165, 233, 0.14);
+              @media (min-width: 640px) {
+                a.entry { border-bottom: none; border-right: 1px solid var(--border-subtle); }
+                a.entry:last-child { border-right: none; }
               }
-              .card-kicker {
-                font-size: 0.75rem;
-                font-weight: 700;
-                text-transform: uppercase;
-                letter-spacing: 0.06em;
-                color: var(--accent);
-                margin-bottom: 0.5rem;
+              a.entry:hover {
+                background: #181c22;
               }
-              a.card.codelab .card-kicker { color: var(--emerald); }
-              .card h2 { margin: 0 0 0.6rem; font-size: 1.35rem; }
-              .card p { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.95rem; line-height: 1.55; }
-              .cta {
+              a.entry:focus-visible {
+                outline: 1px solid var(--signal-ok);
+                outline-offset: -1px;
+              }
+              .entry-path {
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 12px;
+                color: var(--signal-ok);
+                margin-bottom: 0.35rem;
+              }
+              .entry h2 {
+                margin: 0 0 0.45rem;
+                font-size: 15px;
                 font-weight: 600;
-                font-size: 0.92rem;
-                color: var(--text);
-                display: inline-flex;
-                align-items: center;
-                gap: 0.4rem;
               }
+              .entry p {
+                margin: 0 0 1rem;
+                color: var(--fg-secondary);
+                font-size: 13px;
+              }
+              .entry-action {
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 12px;
+                color: var(--fg-primary);
+                text-decoration: underline;
+                text-underline-offset: 3px;
+              }
+              .spec-box {
+                border: 1px solid var(--border-subtle);
+                background: var(--bg-panel);
+              }
+              .spec-head {
+                padding: 0.65rem 1rem;
+                border-bottom: 1px solid var(--border-subtle);
+                background: var(--bg-inset);
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: space-between;
+                gap: 0.5rem;
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 12px;
+              }
+              table {
+                width: 100%;
+                border-collapse: collapse;
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 12px;
+              }
+              th, td {
+                padding: 0.55rem 1rem;
+                text-align: left;
+                border-bottom: 1px solid var(--border-subtle);
+              }
+              tr:last-child td { border-bottom: none; }
+              th { color: var(--fg-secondary); font-weight: 500; width: 36%; }
+              td { color: var(--fg-primary); }
+              td .ok { color: var(--signal-ok); font-weight: 500; }
               footer {
                 margin-top: 2rem;
-                padding-top: 1.25rem;
-                border-top: 1px solid var(--border);
-                color: var(--muted);
-                font-size: 0.85rem;
+                padding-top: 1rem;
+                border-top: 1px solid var(--border-subtle);
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 11.5px;
+                color: var(--fg-muted);
                 display: flex;
                 flex-wrap: wrap;
                 justify-content: space-between;
                 gap: 0.5rem;
               }
+              footer a { color: var(--fg-secondary); }
               code {
-                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-                font-size: 0.88em;
-                color: #e2e8f0;
+                font-family: "IBM Plex Mono", ui-monospace, monospace;
+                font-size: 0.92em;
+                color: var(--fg-primary);
               }
             </style>
           </head>
           <body>
+            <div class="topbar">
+              <div class="topbar-inner">
+                <span class="brand">dev-zram(8) — QNX OS 8.0 Storage Resource Manager</span>
+                <span>SDP 8.0 · qcc 12.2.0 · x86_64 &amp; aarch64le</span>
+              </div>
+            </div>
             <main>
-              <div class="badge-row">
-                <span class="badge">QNX OS 8.0 &middot; SDP 8.0</span>
-                <span class="badge emerald">0 Runtime malloc() &middot; 12-Class Slab</span>
-                <span class="badge amber">Measured on QNX 8.0 QEMU + KVM</span>
-              </div>
-              <h1><code>dev-zram</code> — Compressed RAM Resource Manager &amp; CoW Flight Recorder</h1>
-              <p class="lead">
-                Zero-runtime-<code>malloc</code> user-space POSIX block/storage Resource Manager (<code>/dev/zram0</code>, power-safe <code>fs-qnx6.so</code> at <code>/mnt/zram</code>, and <code>&lt;40 &mu;s</code> Copy-on-Write snapshots at <code>/dev/zram0.snap</code>) keeping compression completely off <code>procnto</code>&rsquo;s MMU fault path.
+              <h1>dev-zram</h1>
+              <p class="summary">
+                User-space compressed RAM block driver (<code>/dev/zram0</code>), mountable as a power-safe <code>fs-qnx6.so</code> filesystem (<code>/mnt/zram</code>) with Copy-on-Write snapshots (<code>/dev/zram0.snap</code>) and zero runtime heap allocations. Keeps compression isolated from <code>procnto</code> while increasing log, trace, and crash-dump capacity per reserved MiB.
               </p>
-              <div class="grid">
-                <a class="card studio" href="./studio/">
+
+              <div class="nav-grid">
+                <a class="entry" href="./studio/">
                   <div>
-                    <div class="card-kicker">Interactive Telemetry Dashboard</div>
-                    <h2>Launch dev-zram Studio</h2>
+                    <div class="entry-path">/studio/</div>
+                    <h2>Telemetry &amp; Page-Map Inspector</h2>
                     <p>
-                      Inspect 13-file real QNX 8.0 + public dataset benchmarks, A/B Core-1 vs Core-0 RT isolation jitter proof, 4 KiB slab/page-state heatmaps, ECU memory calculator, and 6-DOF collision snapshot replay.
+                      Interactive readout for <code>devb-ram</code> baseline comparisons, <code>SIGKILL</code> fault-containment logs, 13-file real-data corpus benchmarks, A/B core-isolation jitter, and 4 KiB page-map state.
                     </p>
                   </div>
-                  <span class="cta">Open ./studio/ &rarr;</span>
+                  <span class="entry-action">Open inspector</span>
                 </a>
-                <a class="card codelab" href="./codelab/">
+                <a class="entry" href="./codelab/">
                   <div>
-                    <div class="card-kicker">Official claat Step-by-Step Tutorial (45 min)</div>
-                    <h2>Open QNX 8.0 Codelab</h2>
+                    <div class="entry-path">/codelab/</div>
+                    <h2>QNX 8.0 Resource Manager Codelab</h2>
                     <p>
-                      Build, cross-compile (<code>x86_64</code> &amp; <code>aarch64le</code>), mount <code>fs-qnx6.so</code> via <code>devb-loopback</code>, verify CoW snapshots in C, and trace microkernel IPC with <code>tracelogger</code> &amp; <code>traceprinter</code>.
+                      14-step hands-on guide (52 min, official <code>qnx/codelabs</code> format): build, sandbox with <code>procmgr_ability()</code>, mount <code>fs-qnx6.so</code> over <code>devb-loopback</code>, and trace IPC with <code>tracelogger</code>.
                     </p>
                   </div>
-                  <span class="cta">Open ./codelab/ &rarr;</span>
+                  <span class="entry-action">Open codelab</span>
+                </a>
+                <a class="entry" href="https://github.com/RajdeepG7000/dev-zram">
+                  <div>
+                    <div class="entry-path">github.com/RajdeepG7000/dev-zram</div>
+                    <h2>Source Repository &amp; Proofs</h2>
+                    <p>
+                      C11 resource manager, 12-class static <code>mmap</code> slab store, on-target unit suite (<code>test-store-qnx</code>), QEMU verification scripts, and raw JSON/trace artifacts.
+                    </p>
+                  </div>
+                  <span class="entry-action">View source</span>
                 </a>
               </div>
+
+              <div class="spec-box">
+                <div class="spec-head">
+                  <span>Measured Verification Summary</span>
+                  <span style="color: var(--fg-muted);">Target: QNX OS 8.0.0 x86_64 (QEMU + KVM)</span>
+                </div>
+                <table>
+                  <tbody>
+                    <tr>
+                      <th>16 MiB reservation vs. stock devb-ram</th>
+                      <td><span class="ok">2.92x</span> live QNX <code>slog2</code> capacity (46.64 MiB vs. 16.0 MiB); 1.70x mixed</td>
+                    </tr>
+                    <tr>
+                      <th>2× SIGKILL driver fault containment</th>
+                      <td><span class="ok">22.26 ms</span> mean restart across 3 PIDs; 0 misses on Core-1 500 Hz loop</td>
+                    </tr>
+                    <tr>
+                      <th>Copy-on-Write snapshot latency</th>
+                      <td><span class="ok">&lt; 50 µs</span> worst-case measured (1–46 µs across idle to 162k-write load)</td>
+                    </tr>
+                    <tr>
+                      <th>13-file real-data corpus (11.32 MB)</th>
+                      <td>1.81x LZ4 (matches 1.80x 4 KB CLI) · 2.33x Zstd-L3 · camera media 1.00x</td>
+                    </tr>
+                    <tr>
+                      <th>Runtime heap allocations</th>
+                      <td><span class="ok">0 calls</span> (startup <code>mmap</code> slab + 64 static OCBs, 50,000-op churn verified)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
               <footer>
-                <span>Target: <code>procnto-smp-instr</code> (<code>x86_64</code> &amp; Raspberry Pi 5 <code>aarch64le</code>)</span>
-                <span>MIT License</span>
+                <span>Author: Rajdeep Gadgil · MIT License</span>
+                <a href="https://github.com/RajdeepG7000/dev-zram">github.com/RajdeepG7000/dev-zram</a>
               </footer>
             </main>
           </body>
