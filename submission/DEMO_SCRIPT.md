@@ -43,7 +43,7 @@
 
 ### Beat 3 — `0:55 – 1:15` (`20s`, `42 words` @ `126 WPM`) | Same-RAM Capacity & Cost
 - **On Screen:**
-  - `dev-zram Studio` -> **Baseline & Crash Proof** tab, left card: `16 MiB devb-ram` vs `16 MiB dev-zram` bars (`16.0 MiB` vs `46.64 MiB` = `2.92x` on live `slog2`; `16.0 MiB` vs `27.12 MiB` = `1.70x` on mixed `slog2` + trace + ELF), with the throughput row visible (`+6.39%` W / `-12.77%` R on `slog2`; `-20.14%` W / `-10.48%` R on mixed).
+  - Interactive explainer (`https://rajdeepg7000.github.io/dev-zram/`): **Same 16 MiB Reserved RAM** bar comparison (`16.0 MiB` `devb-ram` vs `46.64 MiB` `dev-zram` = `2.92x` on live `slog2`; toggle to `16.0 MiB` vs `27.12 MiB` = `1.70x` on mixed `slog2` + trace + ELF), with the throughput detail line visible (`+6.39%` W / `-12.77%` R on `slog2`; `-20.14%` W / `-10.48%` R on mixed).
   - Caption: *"Both reserve 16 MiB upfront — more data per reserved MiB, not less reserved RAM."*
 - **Voiceover:**
   > *"Honest baseline: QNX's stock `devb-ram` and `dev-zram` each reserve the same 16 mebibytes upfront. Filled with live QNX logs, `devb-ram` holds 16; `dev-zram` holds 46.6 — 2.92 times more. Mixed traces and ELF binaries: 1.7 times, for up to 20 percent lower throughput."*
@@ -52,7 +52,7 @@
 
 ### Beat 4 — `1:15 – 1:30` (`15s`, `32 words` @ `128 WPM`) | `SIGKILL` Crash-Restart
 - **On Screen:**
-  - Split view: QNX terminal running `slay -f -s SIGKILL dev-zram` (PID `1228822` disappears, `1658904` then `2121752` appear) next to the Studio right card: `2 / 2` restarts, **`22.26 ms`** mean recovery, `kernel_panic: false`, Core-1 `500 Hz` **`0` deadline misses** (`p99 = 212.79 us`).
+  - Split view: QNX terminal running `slay -f -s SIGKILL dev-zram` (PID `1228822` disappears, `1658904` then `2121752` appear) next to the interactive explainer (`kill -9 Driver` + `22.26 ms` recovery proof card, `0` deadline misses on Core-1 `500 Hz`).
 - **Voiceover:**
   > *"Now we `SIGKILL` `dev-zram` mid-write — twice. On a microkernel, the driver is just a process: it restarts in 22 milliseconds, the kernel never panics, and Core 1's 500-hertz loop misses zero deadlines."*
 

@@ -8,9 +8,8 @@ A crash-restartable compressed RAM disk for QNX OS 8.0 that stores `1.70–2.92x
 
 ## Live Links (Paste into Devpost Fields)
 - **Public GitHub Repository:** https://github.com/RajdeepG7000/dev-zram
+- **Live Interactive Visual Explainer:** https://rajdeepg7000.github.io/dev-zram/
 - **Best Codelab / Tutorial URL:** https://rajdeepg7000.github.io/dev-zram/codelab/
-- **Live Interactive `dev-zram Studio`:** https://rajdeepg7000.github.io/dev-zram/studio/
-- **Portal Landing Page:** https://rajdeepg7000.github.io/dev-zram/
 
 ## Thumbnail / Gallery
 - Thumbnail: `docs/assets/hero_arm_preview.png` (`1280x720`, collision-halt frame with live HUD)
@@ -46,8 +45,8 @@ Existing options leave a gap for runtime telemetry: `devb-ram` / `io-blk ramdisk
 3. **Example client — core-isolated `500 Hz` flight recorder (simulated robot episodes):**
    - `tools/qnx_arm_rt_ctrl.c` wires memory via `mlockall()`, pins a zero-I/O Priority-25 `SCHED_FIFO` loop to **Core 1**, and pushes frames over a lock-free SPSC ring to a Priority-16 Core-0 recorder writing to `/dev/zram0` (`0 B` flash writes).
 4. **Credibility tooling:** `zram-bench --raw-bench` (device-agnostic apples-to-apples benchmark against `devb-ram`), `scripts/verify_crash_isolation.sh` (`SIGKILL` crash-restart), and `test-store-qnx` (the full unit suite running natively on QNX).
-5. **`dev-zram Studio` (`web/`), GitHub Pages CI & official `claat` codelab (`docs/codelab-site/`):**
-   - React 19 + TypeScript + Vite 6 + Tailwind CSS 4 studio + `.github/workflows/pages.yml` publishing `/studio/` and `/codelab/`.
+5. **Interactive Visual Explainer (`web/`), GitHub Pages CI & official `claat` codelab (`docs/codelab-site/`):**
+   - Single-page interactive 4 KiB slab + Copy-on-Write visualizer and `16 MiB` `devb-ram` comparison + `.github/workflows/pages.yml` publishing `/` and `/codelab/`.
    - 14-step `52 min` codelab with vector SVG diagram, a hands-on `examples/hello_cow_snap.c` exercise, and a `devb-ram` + `SIGKILL` proof step. Written in the official qnx/codelabs format, ready to contribute upstream.
 
 ### Live QNX 8.0 Results (`Measured on QNX 8.0 QEMU + KVM`)

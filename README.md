@@ -12,8 +12,8 @@
 
 *Example client: a simulated 6-DOF robot arm whose `500 Hz` QNX control loop records every frame into `/dev/zram0`; on collision, a CoW snapshot freezes the last `1,500` frames and replays them byte-exact from `/dev/zram0.snap`. (`720x405`, `12 FPS` excerpt of [`arm_demo_backup.mp4`](examples/real_qnx8_qemu/arm_demo_backup.mp4); still frame: [`hero_arm_preview.png`](docs/assets/hero_arm_preview.png).)*
 
-> **Live GitHub Pages — Studio & Official `claat` Codelab:**
-> - **Live Telemetry Studio:** <https://rajdeepg7000.github.io/dev-zram/studio/>
+> **Live GitHub Pages — Interactive Visual Explainer & Official `claat` Codelab:**
+> - **Interactive Slab & CoW Explainer:** <https://rajdeepg7000.github.io/dev-zram/>
 > - **Step-by-Step QNX 8.0 Codelab:** <https://rajdeepg7000.github.io/dev-zram/codelab/> (source: [`docs/codelab/dev-zram-compressed-ram-resmgr.md`](docs/codelab/dev-zram-compressed-ram-resmgr.md) — *Written in the official qnx/codelabs format, ready to contribute upstream.*)
 
 ---
@@ -47,7 +47,7 @@
   - [`tests/test_store_host.c`](tests/test_store_host.c) (`852` -> `852`): Unit, 8-thread concurrency, CoW snapshot, and 50,000-op slab churn test suite (runs on both Linux host and QNX 8.0 target).
   - [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) (`102` -> `102`): Standalone Codelab tutorial client demonstrating `DCMD_ZRAM_SNAPSHOT` CoW immutability.
   - [`demos/physical_ai_arm/mujoco_arm_demo.py`](demos/physical_ai_arm/mujoco_arm_demo.py) (`1,474` -> `1,454`): Host-side MuJoCo 6-DOF physics plant, 100 Hz TCP client, and off-screen HUD MP4 renderer.
-  - [`web/src/`](web/src) (`5,718` -> `5,713` across 18 TS/TSX files): Static React/TypeScript `dev-zram Studio` telemetry viewer.
+  - [`web/src/`](web/src): Single-page interactive 4 KiB slab, Copy-on-Write, and `16 MiB` RAM comparison explainer.
 - **Post-Freeze Dead-Code Trim Total:** **`16,734` -> `16,679` lines** (`-55` dead lines removed; C/Header/Python 12 files: `11,016` -> `10,966`, `-50` lines).
 
 ---
@@ -211,7 +211,7 @@ make qnx
 ./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify --render-mp4
 ./scripts/stop_qemu.sh
 
-# 6. Interactive dev-zram Studio web inspector
+# 6. Interactive visual explainer (web/)
 cd web && npm install && npm test && npm run dev
 ```
 
