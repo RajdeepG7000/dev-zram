@@ -482,6 +482,21 @@ cd ~/projects/dev-zram/web &amp;&amp; npm install &amp;&amp; npm run dev
   <script src="https://storage.googleapis.com/claat-public/custom-elements.min.js"></script>
   <script src="https://storage.googleapis.com/claat-public/prettify.js"></script>
   <script src="https://storage.googleapis.com/claat-public/codelab-elements.js"></script>
+  <script>
+    (function() {
+      function fixHomeLinks() {
+        var root = document.querySelector('google-codelab');
+        var home = (root && root.getAttribute('home-url')) || '../';
+        ['arrow-back', 'done'].forEach(function(id) {
+          var el = document.getElementById(id);
+          if (el) el.setAttribute('href', home);
+        });
+      }
+      fixHomeLinks();
+      document.addEventListener('DOMContentLoaded', fixHomeLinks);
+      document.addEventListener('google-codelab-action', fixHomeLinks);
+    })();
+  </script>
   <script src="https://support.google.com/inapp/api.js"></script>
 
 </body>

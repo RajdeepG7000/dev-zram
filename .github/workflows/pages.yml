@@ -80,6 +80,30 @@ jobs:
                       html,
                       count=1,
                   )
+              if "fixHomeLinks" not in html:
+                  hook = (
+                      '  <script src="https://storage.googleapis.com/claat-public/codelab-elements.js"></script>\n'
+                      "  <script>\n"
+                      "    (function() {\n"
+                      "      function fixHomeLinks() {\n"
+                      "        var root = document.querySelector('google-codelab');\n"
+                      "        var home = (root && root.getAttribute('home-url')) || '../';\n"
+                      "        ['arrow-back', 'done'].forEach(function(id) {\n"
+                      "          var el = document.getElementById(id);\n"
+                      "          if (el) el.setAttribute('href', home);\n"
+                      "        });\n"
+                      "      }\n"
+                      "      fixHomeLinks();\n"
+                      "      document.addEventListener('DOMContentLoaded', fixHomeLinks);\n"
+                      "      document.addEventListener('google-codelab-action', fixHomeLinks);\n"
+                      "    })();\n"
+                      "  </script>"
+                  )
+                  html = html.replace(
+                      '  <script src="https://storage.googleapis.com/claat-public/codelab-elements.js"></script>',
+                      hook,
+                      1,
+                  )
               p.write_text(html, encoding="utf-8", newline="\n")
 
           for jp in [
