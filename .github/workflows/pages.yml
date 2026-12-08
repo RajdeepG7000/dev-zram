@@ -63,19 +63,19 @@ jobs:
           ]
           for p, home_url in html_targets:
               html = p.read_text(encoding="utf-8")
-              html = html.replace('href="//', 'href="https://').replace('src="//', 'src="https://')
+              html = html.replace('href="//', 'href="https://').replace('src="//', 'src="https://').replace(' class="checklist"', '')
               html = re.sub(r'gaid="UA-[^"]*"', 'gaid=""', html)
               html = re.sub(r'<code><([a-zA-Z0-9_./+-]+\.h)></code>', r'<code>&lt;\1&gt;</code>', html)
-              if re.search(r'<google-codelab\b[^>]*\bhome-url="[^"]*"', html):
+              if re.search(r'<google-codelab(?=\s)[^>]*\bhome-url="[^"]*"', html):
                   html = re.sub(
-                      r'(<google-codelab\b[^>]*?)\bhome-url="[^"]*"',
+                      r'(<google-codelab(?=\s)[^>]*?)\bhome-url="[^"]*"',
                       rf'\1home-url="{home_url}"',
                       html,
                       count=1,
                   )
               else:
                   html = re.sub(
-                      r'<google-codelab\b',
+                      r'<google-codelab(?=\s)',
                       f'<google-codelab home-url="{home_url}"',
                       html,
                       count=1,

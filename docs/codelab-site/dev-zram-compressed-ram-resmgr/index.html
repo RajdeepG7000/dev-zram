@@ -20,8 +20,8 @@
   </style>
 </head>
 <body>
-  <google-codelab home-url="../"-analytics gaid="" ga4id=""></google-codelab-analytics>
-  <google-codelab codelab-gaid=""
+  <google-codelab-analytics gaid="" ga4id=""></google-codelab-analytics>
+  <google-codelab home-url="../" codelab-gaid=""
                   codelab-ga4id=""
                   id="dev-zram-compressed-ram-resmgr"
                   title="Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0"
@@ -31,13 +31,10 @@
       <google-codelab-step label="Overview" duration="2">
         <p>On <strong>QNX OS 8.0</strong>, device drivers and filesystems run as isolated user-space processes—<strong>Resource Managers</strong>—that claim a pathname such as <code>/dev/zram0</code> and answer POSIX <code>open()</code>, <code>read()</code>, <code>write()</code>, and <code>devctl()</code> calls over synchronous microkernel message passing (<code>MsgSendv</code> -&gt; <code>MsgReceivev</code> -&gt; <code>MsgReplyv</code>).</p>
 <p>QNX keeps all memory in physical RAM (there is no swap, and SDP 8.0 discontinued <a href="https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html" target="_blank">on-demand paging</a> for predictable timing). Writing continuous logs and telemetry to flash (<code>eMMC</code>) wears out the chip, while plain RAM disks (<code>devb-ram</code>) fill up 1:1. Compressing opt-in storage inside a user-space Resource Manager packs ~2–3x more real logs and traces into a fixed RAM budget without touching flash or the kernel&#39;s page-fault path.</p>
-<p>In this codelab, you will <strong>first build and run a self-contained ~150-line compressed RAM driver (</strong></p>
-<p><strong><code>/dev/zram_mini</code></strong></p>
-<p><strong>)</strong>, and <strong>then examine and run the production upgrades in full </strong></p>
-<p><strong><code>dev-zram</code></strong> (<code>_IO_XTYPE_OFFSET</code>, zero-<code>malloc</code> 12-class slab allocator, Copy-on-Write <code>/dev/zram0.snap</code>, and mounting <code>fs-qnx6.so</code> at <code>/mnt/zram</code>).</p>
-<p class="image-container"><img alt="dev-zram QNX 8.0 Architecture" src="img/ae44cf1ffda4f664.svg"></p>
-<h2 class="checklist" is-upgraded>What you&#39;ll learn</h2>
-<ul class="checklist">
+<p>In this codelab, you will <strong>first build and run a self-contained ~150-line compressed RAM driver</strong> (<code>/dev/zram_mini</code>), and <strong>then examine and run the production upgrades</strong> in full <code>dev-zram</code> (<code>_IO_XTYPE_OFFSET</code>, zero-<code>malloc</code> 12-class slab allocator, Copy-on-Write <code>/dev/zram0.snap</code>, and mounting <code>fs-qnx6.so</code> at <code>/mnt/zram</code>).</p>
+<p class="image-container"><img alt="dev-zram QNX 8.0 Architecture" src="img/aa1cadcd1d8e4c48.svg"></p>
+<h2 is-upgraded>What you&#39;ll learn</h2>
+<ul>
 <li>Registering device nodes (<code>dispatch_create_channel</code>, <code>resmgr_attach</code>), daemonizing (<code>procmgr_daemon</code>), and locking down capabilities (<code>procmgr_ability</code>).</li>
 <li>Compressing 4 KiB RAM pages with QNX SDP 8.0&#39;s built-in <code>liblz4</code> (<code>lz4/lz4.h</code>, <code>-llz4</code>).</li>
 <li>Solving four real RTOS storage traps: thread-safe <code>pread</code>/<code>pwrite</code> (<code>_IO_XTYPE_OFFSET</code>), zero-<code>malloc</code> 12-class <code>mmap</code> slab allocation with 16 <code>PTHREAD_PRIO_INHERIT</code> stripes, under-50-us Copy-on-Write (<code>CoW</code>) snapshots (<code>DCMD_ZRAM_SNAPSHOT</code>), and <code>devb-loopback</code> / <code>fs-qnx6.so</code> block contracts.</li>

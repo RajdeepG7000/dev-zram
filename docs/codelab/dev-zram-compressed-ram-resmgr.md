@@ -19,7 +19,7 @@ On **QNX OS 8.0**, device drivers and filesystems run as isolated user-space pro
 
 QNX keeps all memory in physical RAM (there is no swap, and SDP 8.0 discontinued [on-demand paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) for predictable timing). Writing continuous logs and telemetry to flash (`eMMC`) wears out the chip, while plain RAM disks (`devb-ram`) fill up 1:1. Compressing opt-in storage inside a user-space Resource Manager packs ~2–3x more real logs and traces into a fixed RAM budget without touching flash or the kernel's page-fault path.
 
-In this codelab, you will **first build and run a self-contained ~150-line compressed RAM driver (`/dev/zram_mini`)**, and **then examine and run the production upgrades in full `dev-zram`** (`_IO_XTYPE_OFFSET`, zero-`malloc` 12-class slab allocator, Copy-on-Write `/dev/zram0.snap`, and mounting `fs-qnx6.so` at `/mnt/zram`).
+In this codelab, you will **first build and run a self-contained ~150-line compressed RAM driver** (`/dev/zram_mini`), and **then examine and run the production upgrades** in full `dev-zram` (`_IO_XTYPE_OFFSET`, zero-`malloc` 12-class slab allocator, Copy-on-Write `/dev/zram0.snap`, and mounting `fs-qnx6.so` at `/mnt/zram`).
 
 ![dev-zram QNX 8.0 Architecture](img/architecture.svg)
 

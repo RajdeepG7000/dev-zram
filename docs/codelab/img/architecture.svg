@@ -1,70 +1,53 @@
-<svg viewBox="0 0 980 460" width="980" height="460" role="img" aria-labelledby="zramArchTitle zramArchDesc" xmlns="http://www.w3.org/2000/svg">
-  <title id="zramArchTitle">dev-zram QNX OS 8.0 Resource Manager Architecture</title>
-  <desc id="zramArchDesc">Block schematic showing user-space clients, mounted fs-qnx6 via devb-loopback, and Core-1 500 Hz SPSC producer communicating over QNX 8.0 synchronous MsgSendv IPC with the sandboxed dev-zram resource manager.</desc>
+<svg viewBox="0 0 760 318" width="760" height="318" role="img" aria-labelledby="archTitle archDesc" xmlns="http://www.w3.org/2000/svg">
+  <title id="archTitle">dev-zram QNX OS 8.0 Architecture</title>
+  <desc id="archDesc">Clean block diagram showing POSIX apps and mounted fs-qnx6 sending synchronous IPC messages through the QNX 8.0 microkernel to the user-space dev-zram resource manager and zero-malloc slab store.</desc>
   <defs>
-    <marker id="arrNeutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9aa2b1"/>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#525866"/>
     </marker>
-    <marker id="arrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2bd48f"/>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#047857"/>
     </marker>
   </defs>
 
-  <rect x="1" y="1" width="978" height="458" fill="#0c0e11" stroke="#22262e" stroke-width="1"/>
+  <!-- Subtle paper container -->
+  <rect x="0.5" y="0.5" width="759" height="317" rx="6" fill="#faf9f5" stroke="#dedbd2" stroke-width="1"/>
 
-  <!-- Section 1: User-space clients -->
-  <text x="24" y="28" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="11">1. User-space clients &amp; Core-1 real-time producer</text>
+  <!-- Top row: two clean client boxes -->
+  <rect x="36" y="24" width="322" height="62" rx="4" fill="#ffffff" stroke="#ccc8bc" stroke-width="1"/>
+  <text x="54" y="49" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="600">Mounted Filesystem (/mnt/zram)</text>
+  <text x="54" y="69" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">fs-qnx6.so + devb-loopback</text>
 
-  <rect x="24" y="40" width="298" height="86" rx="2" fill="#121519" stroke="#343a46" stroke-width="1"/>
-  <text x="36" y="61" fill="#e6e9ef" font-family="IBM Plex Sans, Arial, sans-serif" font-size="12.5" font-weight="600">Mounted QNX6 filesystem (/mnt/zram)</text>
-  <text x="36" y="80" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="11">devb-loopback + io-blk.so + fs-qnx6.so</text>
-  <text x="36" y="98" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">nio=0,denyno,blksz=4096 · IOFUNC_PC_SYNC_IO</text>
-  <text x="36" y="114" fill="#68707e" font-family="IBM Plex Sans, Arial, sans-serif" font-size="10.8">7.82x mount test ratio · 0 B flash writes</text>
+  <rect x="402" y="24" width="322" height="62" rx="4" fill="#ffffff" stroke="#ccc8bc" stroke-width="1"/>
+  <text x="420" y="49" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="600">Direct Clients &amp; Flight Recorder</text>
+  <text x="420" y="69" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">read / write / devctl (zramctl)</text>
 
-  <rect x="341" y="40" width="298" height="86" rx="2" fill="#121519" stroke="#2bd48f" stroke-width="1"/>
-  <text x="353" y="61" fill="#e6e9ef" font-family="IBM Plex Sans, Arial, sans-serif" font-size="12.5" font-weight="600">Direct /dev/zram0 &amp; flight recorder</text>
-  <text x="353" y="80" fill="#2bd48f" font-family="IBM Plex Mono, Consolas, monospace" font-size="11">Core-1 P25 mlockall -&gt; SPSC -&gt; Core-0 P16</text>
-  <text x="353" y="98" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">0.17 us QNX halt · &lt;50 us DCMD_ZRAM_SNAPSHOT</text>
-  <text x="353" y="114" fill="#68707e" font-family="IBM Plex Sans, Arial, sans-serif" font-size="10.8">Byte-exact replay from /dev/zram0.snap</text>
+  <!-- Vertical IPC arrows into microkernel -->
+  <line x1="197" y1="88" x2="197" y2="118" stroke="#525866" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <line x1="563" y1="88" x2="563" y2="118" stroke="#525866" stroke-width="1.3" marker-end="url(#arrow)"/>
 
-  <rect x="658" y="40" width="298" height="86" rx="2" fill="#121519" stroke="#343a46" stroke-width="1"/>
-  <text x="670" y="61" fill="#e6e9ef" font-family="IBM Plex Sans, Arial, sans-serif" font-size="12.5" font-weight="600">Control &amp; telemetry tools</text>
-  <text x="670" y="80" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="11">zramctl · zram-bench · /dev/zram0.stats</text>
-  <text x="670" y="98" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">devctl(DCMD_ZRAM_*) · &lt;sys/slog2.h&gt;</text>
-  <text x="670" y="114" fill="#68707e" font-family="IBM Plex Sans, Arial, sans-serif" font-size="10.8">13-file corpus + devb-ram baseline check</text>
+  <!-- Middle bar: QNX 8.0 Microkernel -->
+  <rect x="36" y="122" width="688" height="48" rx="4" fill="#efede6" stroke="#c5c0b3" stroke-width="1"/>
+  <text x="380" y="143" text-anchor="middle" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="600">QNX OS 8.0 Microkernel (procnto)</text>
+  <text x="380" y="160" text-anchor="middle" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">Synchronous IPC: MsgSendv / MsgReceivev / MsgReplyv</text>
 
-  <!-- Orthogonal IPC connectors -->
-  <line x1="173" y1="128" x2="173" y2="164" stroke="#9aa2b1" stroke-width="1.2" marker-start="url(#arrNeutral)" marker-end="url(#arrNeutral)"/>
-  <line x1="490" y1="128" x2="490" y2="164" stroke="#2bd48f" stroke-width="1.4" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)"/>
-  <line x1="807" y1="128" x2="807" y2="164" stroke="#9aa2b1" stroke-width="1.2" marker-start="url(#arrNeutral)" marker-end="url(#arrNeutral)"/>
+  <!-- Single clean arrow into dev-zram user-space process -->
+  <line x1="380" y1="172" x2="380" y2="198" stroke="#047857" stroke-width="1.4" marker-end="url(#arrowGreen)"/>
 
-  <!-- Section 2: Microkernel -->
-  <rect x="24" y="168" width="932" height="58" rx="2" fill="#080a0d" stroke="#343a46" stroke-width="1"/>
-  <text x="38" y="191" fill="#e6e9ef" font-family="IBM Plex Sans, Arial, sans-serif" font-size="13" font-weight="600">2. QNX OS 8.0 Microkernel (procnto-smp-instr) — compression kept off MMU fault path</text>
-  <text x="38" y="211" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="11">MsgSendv / MsgReceivev / MsgReplyv (ctp-&gt;info.priority) · _NTO_TCTL_RUNMASK · ClockCycles() · TraceEvent()</text>
+  <!-- Bottom container: dev-zram user-space process -->
+  <rect x="36" y="202" width="688" height="94" rx="5" fill="#ffffff" stroke="#059669" stroke-width="1.3"/>
+  <text x="54" y="223" fill="#047857" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5" font-weight="600">User-Space Process: dev-zram (sandboxed · crash-restartable)</text>
 
-  <line x1="310" y1="228" x2="310" y2="262" stroke="#2bd48f" stroke-width="1.4" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)"/>
-  <line x1="670" y1="228" x2="670" y2="262" stroke="#9aa2b1" stroke-width="1.2" marker-end="url(#arrNeutral)"/>
+  <!-- Inner module 1: Resmgr paths -->
+  <rect x="54" y="234" width="296" height="48" rx="4" fill="#f7f6f2" stroke="#d8d4c8" stroke-width="1"/>
+  <text x="70" y="254" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600">Resource Manager Dispatch</text>
+  <text x="70" y="271" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11">/dev/zram0 · .snap · .stats</text>
 
-  <!-- Section 3: dev-zram process -->
-  <rect x="24" y="266" width="932" height="172" rx="2" fill="#121519" stroke="#343a46" stroke-width="1"/>
-  <text x="38" y="289" fill="#e6e9ef" font-family="IBM Plex Mono, Consolas, monospace" font-size="11.5" font-weight="600">3. User-space process: dev-zram (--runmask 0x1 · procmgr_ability() locked · 22 ms SIGKILL restart)</text>
+  <!-- Arrow between dispatch and slab store -->
+  <line x1="354" y1="258" x2="396" y2="258" stroke="#047857" stroke-width="1.3" marker-end="url(#arrowGreen)"/>
 
-  <rect x="38" y="302" width="424" height="122" rx="2" fill="#080a0d" stroke="#22262e" stroke-width="1"/>
-  <text x="52" y="323" fill="#e6e9ef" font-family="IBM Plex Sans, Arial, sans-serif" font-size="12" font-weight="600">Static POSIX resource manager dispatch (src/dev_zram.c)</text>
-  <text x="52" y="342" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">POOL_FLAG_RESERVE (4 workers) · 64-slot static OCB bitmap</text>
-  <text x="52" y="361" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">/dev/zram0       S_IFREG|0660, _IO_XTYPE_OFFSET, io_sync</text>
-  <text x="52" y="379" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">/dev/zram0.snap  read-only immutable CoW snapshot view</text>
-  <text x="52" y="397" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">/dev/zram0.stats zero-dependency JSON telemetry node</text>
-  <text x="52" y="414" fill="#68707e" font-family="IBM Plex Sans, Arial, sans-serif" font-size="10.5">SPAWN, FORK, PATHSPACE, MOUNTIFS, MEM_PHYS denied &amp; locked</text>
-
-  <line x1="464" y1="363" x2="498" y2="363" stroke="#2bd48f" stroke-width="1.4" marker-start="url(#arrGreen)" marker-end="url(#arrGreen)"/>
-
-  <rect x="502" y="302" width="438" height="122" rx="2" fill="#080a0d" stroke="#22262e" stroke-width="1"/>
-  <text x="516" y="323" fill="#e6e9ef" font-family="IBM Plex Sans, Arial, sans-serif" font-size="12" font-weight="600">12-class zero-malloc mmap slab store (src/zram_store.c)</text>
-  <text x="516" y="342" fill="#2bd48f" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">16x PTHREAD_PRIO_INHERIT stripes · runtime_malloc_calls = 0</text>
-  <text x="516" y="361" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">Classes: 128..4096 B · O(1) free-page reclamation</text>
-  <text x="516" y="379" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">Lock-dropped zero scan + stack LZ4_compress_fast_extState</text>
-  <text x="516" y="397" fill="#9aa2b1" font-family="IBM Plex Mono, Consolas, monospace" font-size="10.5">Prio-8 pre-warmed ZSTD_CCtx (skips CoW-shared slots)</text>
-  <text x="516" y="414" fill="#68707e" font-family="IBM Plex Sans, Arial, sans-serif" font-size="10.5">Pointer-free O(N) CoW snapshot: 1–46 us measured</text>
+  <!-- Inner module 2: Slab store -->
+  <rect x="402" y="234" width="304" height="48" rx="4" fill="#f7f6f2" stroke="#d8d4c8" stroke-width="1"/>
+  <text x="418" y="254" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600">Zero-Malloc 12-Class Slab Store</text>
+  <text x="418" y="271" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11">4 KiB pages · LZ4 + Zstd + CoW</text>
 </svg>

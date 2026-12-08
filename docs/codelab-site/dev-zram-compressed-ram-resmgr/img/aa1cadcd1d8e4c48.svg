@@ -1,0 +1,53 @@
+<svg viewBox="0 0 760 318" width="760" height="318" role="img" aria-labelledby="archTitle archDesc" xmlns="http://www.w3.org/2000/svg">
+  <title id="archTitle">dev-zram QNX OS 8.0 Architecture</title>
+  <desc id="archDesc">Clean block diagram showing POSIX apps and mounted fs-qnx6 sending synchronous IPC messages through the QNX 8.0 microkernel to the user-space dev-zram resource manager and zero-malloc slab store.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#525866"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#047857"/>
+    </marker>
+  </defs>
+
+  <!-- Subtle paper container -->
+  <rect x="0.5" y="0.5" width="759" height="317" rx="6" fill="#faf9f5" stroke="#dedbd2" stroke-width="1"/>
+
+  <!-- Top row: two clean client boxes -->
+  <rect x="36" y="24" width="322" height="62" rx="4" fill="#ffffff" stroke="#ccc8bc" stroke-width="1"/>
+  <text x="54" y="49" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="600">Mounted Filesystem (/mnt/zram)</text>
+  <text x="54" y="69" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">fs-qnx6.so + devb-loopback</text>
+
+  <rect x="402" y="24" width="322" height="62" rx="4" fill="#ffffff" stroke="#ccc8bc" stroke-width="1"/>
+  <text x="420" y="49" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="600">Direct Clients &amp; Flight Recorder</text>
+  <text x="420" y="69" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">read / write / devctl (zramctl)</text>
+
+  <!-- Vertical IPC arrows into microkernel -->
+  <line x1="197" y1="88" x2="197" y2="118" stroke="#525866" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <line x1="563" y1="88" x2="563" y2="118" stroke="#525866" stroke-width="1.3" marker-end="url(#arrow)"/>
+
+  <!-- Middle bar: QNX 8.0 Microkernel -->
+  <rect x="36" y="122" width="688" height="48" rx="4" fill="#efede6" stroke="#c5c0b3" stroke-width="1"/>
+  <text x="380" y="143" text-anchor="middle" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13.5" font-weight="600">QNX OS 8.0 Microkernel (procnto)</text>
+  <text x="380" y="160" text-anchor="middle" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">Synchronous IPC: MsgSendv / MsgReceivev / MsgReplyv</text>
+
+  <!-- Single clean arrow into dev-zram user-space process -->
+  <line x1="380" y1="172" x2="380" y2="198" stroke="#047857" stroke-width="1.4" marker-end="url(#arrowGreen)"/>
+
+  <!-- Bottom container: dev-zram user-space process -->
+  <rect x="36" y="202" width="688" height="94" rx="5" fill="#ffffff" stroke="#059669" stroke-width="1.3"/>
+  <text x="54" y="223" fill="#047857" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5" font-weight="600">User-Space Process: dev-zram (sandboxed · crash-restartable)</text>
+
+  <!-- Inner module 1: Resmgr paths -->
+  <rect x="54" y="234" width="296" height="48" rx="4" fill="#f7f6f2" stroke="#d8d4c8" stroke-width="1"/>
+  <text x="70" y="254" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600">Resource Manager Dispatch</text>
+  <text x="70" y="271" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11">/dev/zram0 · .snap · .stats</text>
+
+  <!-- Arrow between dispatch and slab store -->
+  <line x1="354" y1="258" x2="396" y2="258" stroke="#047857" stroke-width="1.3" marker-end="url(#arrowGreen)"/>
+
+  <!-- Inner module 2: Slab store -->
+  <rect x="402" y="234" width="304" height="48" rx="4" fill="#f7f6f2" stroke="#d8d4c8" stroke-width="1"/>
+  <text x="418" y="254" fill="#16181d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600">Zero-Malloc 12-Class Slab Store</text>
+  <text x="418" y="271" fill="#575d68" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11">4 KiB pages · LZ4 + Zstd + CoW</text>
+</svg>
