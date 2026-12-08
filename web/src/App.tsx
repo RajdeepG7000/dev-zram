@@ -626,7 +626,7 @@ export function App() {
               href={codelabHref}
               className="font-medium text-[#16181d] underline decoration-[#b8b3a6] underline-offset-4 hover:decoration-[#16181d]"
             >
-              14-Step QNX Codelab ↗
+              QNX 8.0 Codelab ↗
             </a>
             <a
               href="https://github.com/RajdeepG7000/dev-zram"

@@ -45,6 +45,7 @@
   - [`tools/zram_bench.c`](tools/zram_bench.c) (`2,343`, moved from `src/`): On-target QNX benchmark tool (synthetic profiles, `--files` real-data corpus, `--raw-bench` `devb-ram` comparison).
   - [`tools/qnx_arm_rt_ctrl.c`](tools/qnx_arm_rt_ctrl.c) (`2,312`, moved from `src/`): Example 3-thread QNX 8.0 500 Hz `mlockall` RT robot controller, SPSC flight recorder, and `--isolation-bench` harness.
   - [`tests/test_store_host.c`](tests/test_store_host.c) (`852`): Unit, 8-thread concurrency, CoW snapshot, and 50,000-op slab churn test suite (runs on both Linux host and QNX 8.0 target).
+  - [`examples/mini_zram_resmgr.c`](examples/mini_zram_resmgr.c) (`335`): Self-contained Codelab Part 1 compressed RAM Resource Manager (`/dev/zram_mini` + `.stats`, `liblz4`, `procmgr_ability()`).
   - [`examples/hello_cow_snap.c`](examples/hello_cow_snap.c) (`119`): Standalone Codelab tutorial client demonstrating `DCMD_ZRAM_SNAPSHOT` CoW immutability.
   - [`demos/physical_ai_arm/mujoco_arm_demo.py`](demos/physical_ai_arm/mujoco_arm_demo.py) (`1,664`): Host-side MuJoCo 6-DOF physics plant, 100 Hz TCP client, and off-screen HUD MP4 renderer.
   - [`web/src/`](web/src) (`3,302` across `9` TS/TSX files): Single-page interactive 4 KiB slab, Copy-on-Write, and `16 MiB` RAM comparison explainer.

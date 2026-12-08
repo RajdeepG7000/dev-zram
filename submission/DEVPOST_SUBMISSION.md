@@ -50,7 +50,7 @@ Existing options leave a gap for runtime telemetry: `devb-ram` / `io-blk ramdisk
 4. **Credibility tooling:** `zram-bench --raw-bench` (device-agnostic apples-to-apples benchmark against `devb-ram`), `scripts/verify_crash_isolation.sh` (`SIGKILL` crash-restart), and `test-store-qnx` (the full unit suite running natively on QNX).
 5. **Interactive Visual Explainer (`web/`), GitHub Pages CI & official `claat` codelab (`docs/codelab-site/`):**
    - Single-page interactive 4 KiB slab + Copy-on-Write visualizer and `16 MiB` `devb-ram` comparison + `.github/workflows/pages.yml` publishing `/` and `/codelab/`.
-   - 14-step `52 min` codelab with vector SVG diagram, a hands-on `examples/hello_cow_snap.c` exercise, and a `devb-ram` + `SIGKILL` proof step. Written in the official qnx/codelabs format, ready to contribute upstream.
+   - 11-step `39 min` hands-on codelab with vector SVG diagram, a standalone single-file `examples/mini_zram_resmgr.c` compressed RAM driver starter, an `examples/hello_cow_snap.c` CoW exercise, and a `devb-ram` + `SIGKILL` proof step. Written in the official qnx/codelabs format, ready to contribute upstream.
 
 ### Live QNX 8.0 Results (`Measured on QNX 8.0 QEMU + KVM`)
 - **Same `16 MiB` reserved RAM vs `devb-ram` (`baseline_vs_devbram_report.json`):** *Both drivers reserve and prefault their full `16 MiB` upfront; the win is more data per reserved MiB, not a smaller reservation.*
