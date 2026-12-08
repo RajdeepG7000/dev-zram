@@ -29,35 +29,31 @@
                   feedback-link="https://github.com/RajdeepG7000/dev-zram/issues">
     
       <google-codelab-step label="Overview" duration="2">
-        <p>On <strong>QNX OS 8.0</strong>, device drivers and filesystems are ordinary user-space processes—called <strong>Resource Managers</strong>—that claim a path such as <code>/dev/zram0</code> and answer client <code>open()</code>, <code>read()</code>, <code>write()</code>, and <code>devctl()</code> calls over synchronous message passing (<code>MsgSendv</code> -&gt; <code>MsgReceivev</code> -&gt; <code>MsgReplyv</code>).</p>
-<p>Because QNX keeps all memory in physical RAM (there is no swap, and SDP 8.0 discontinued <a href="https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html" target="_blank">on-demand paging</a> for predictable real-time timing), embedded systems face a practical storage tradeoff: writing continuous logs and telemetry to flash (<code>eMMC</code>) wears out the chip, while plain RAM disks (<code>devb-ram</code>) fill up 1:1. Compressing opt-in files inside a user-space Resource Manager packs 2–3x more real logs and traces into a fixed RAM budget without touching flash or the kernel&#39;s page-fault path.</p>
-<p>In this hands-on codelab, you will <strong>first build and run a self-contained ~160-line compressed RAM Resource Manager (</strong></p>
+        <p>On <strong>QNX OS 8.0</strong>, device drivers and filesystems run as isolated user-space processes—<strong>Resource Managers</strong>—that claim a pathname such as <code>/dev/zram0</code> and answer POSIX <code>open()</code>, <code>read()</code>, <code>write()</code>, and <code>devctl()</code> calls over synchronous microkernel message passing (<code>MsgSendv</code> -&gt; <code>MsgReceivev</code> -&gt; <code>MsgReplyv</code>).</p>
+<p>QNX keeps all memory in physical RAM (there is no swap, and SDP 8.0 discontinued <a href="https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html" target="_blank">on-demand paging</a> for predictable timing). Writing continuous logs and telemetry to flash (<code>eMMC</code>) wears out the chip, while plain RAM disks (<code>devb-ram</code>) fill up 1:1. Compressing opt-in storage inside a user-space Resource Manager packs ~2–3x more real logs and traces into a fixed RAM budget without touching flash or the kernel&#39;s page-fault path.</p>
+<p>In this codelab, you will <strong>first build and run a self-contained ~150-line compressed RAM driver (</strong></p>
 <p><strong><code>/dev/zram_mini</code></strong></p>
-<p><strong>)</strong> on QNX 8.0 so you can see every piece work clearly, and <strong>then scale up to the full </strong></p>
-<p><strong><code>dev-zram</code></strong></p>
-<p><strong> driver</strong> (<code>/dev/zram0</code>, Copy-on-Write <code>/dev/zram0.snap</code>, and a mounted <code>fs-qnx6</code> filesystem at <code>/mnt/zram</code>).</p>
+<p><strong>)</strong>, and <strong>then examine and run the production upgrades in full </strong></p>
+<p><strong><code>dev-zram</code></strong> (<code>_IO_XTYPE_OFFSET</code>, zero-<code>malloc</code> 12-class slab allocator, Copy-on-Write <code>/dev/zram0.snap</code>, and mounting <code>fs-qnx6.so</code> at <code>/mnt/zram</code>).</p>
 <p class="image-container"><img alt="dev-zram QNX 8.0 Architecture" src="img/ae44cf1ffda4f664.svg"></p>
 <h2 class="checklist" is-upgraded>What you&#39;ll learn</h2>
 <ul class="checklist">
-<li>How to register device paths in QNX 8.0 (<code>dispatch_create_channel</code>, <code>resmgr_attach</code>), detach cleanly (<code>procmgr_daemon</code>), and drop root privileges after startup with <code>procmgr_ability()</code>.</li>
-<li>How to support both stateful <code>read()</code>/<code>write()</code> (<code>_IO_XTYPE_NONE</code>) and concurrent <code>pread()</code>/<code>pwrite()</code> (<code>_IO_XTYPE_OFFSET</code>) without racing on <code>ocb->offset</code>.</li>
-<li>How to compress 4 KiB pages in RAM with QNX SDP 8.0&#39;s built-in <code>liblz4</code> (<code>lz4/lz4.h</code>, <code>-llz4</code>) and deduplicate zero pages.</li>
-<li>Why a production RTOS driver needs more than <code>malloc()</code> per page—and how <code>dev-zram</code> eliminates runtime heap allocations (<code>runtime_malloc_calls = 0</code>) with a 12-class <code>mmap</code> slab arena and 16 <code>PTHREAD_PRIO_INHERIT</code> lock stripes.</li>
-<li>How to freeze Copy-on-Write (<code>CoW</code>) snapshots in under 50 microseconds (<code>DCMD_ZRAM_SNAPSHOT</code>), mount QNX&#39;s power-safe <code>fs-qnx6.so</code> filesystem via <code>devb-loopback</code>, and trace IPC with <code>tracelogger</code>.</li>
-<li>How to benchmark honestly against QNX&#39;s stock <code>devb-ram</code> in the same reserved RAM, and prove user-space crash isolation with <code>SIGKILL</code>.</li>
+<li>Registering device nodes (<code>dispatch_create_channel</code>, <code>resmgr_attach</code>), daemonizing (<code>procmgr_daemon</code>), and locking down capabilities (<code>procmgr_ability</code>).</li>
+<li>Compressing 4 KiB RAM pages with QNX SDP 8.0&#39;s built-in <code>liblz4</code> (<code>lz4/lz4.h</code>, <code>-llz4</code>).</li>
+<li>Solving four real RTOS storage traps: thread-safe <code>pread</code>/<code>pwrite</code> (<code>_IO_XTYPE_OFFSET</code>), zero-<code>malloc</code> 12-class <code>mmap</code> slab allocation with 16 <code>PTHREAD_PRIO_INHERIT</code> stripes, under-50-us Copy-on-Write (<code>CoW</code>) snapshots (<code>DCMD_ZRAM_SNAPSHOT</code>), and <code>devb-loopback</code> / <code>fs-qnx6.so</code> block contracts.</li>
+<li>Tracing IPC with <code>tracelogger</code>, benchmarking against stock <code>devb-ram</code> in identical reserved RAM, and proving user-space fault containment with <code>SIGKILL</code>.</li>
 </ul>
 
 
       </google-codelab-step>
     
       <google-codelab-step label="Prerequisites and Setup" duration="3">
-        <p>If you do not yet have QNX SDP 8.0 and a QNX 8.0 QEMU x86_64 target running, complete these two official QNX codelabs first:</p>
+        <p>If you do not yet have QNX SDP 8.0 and a QNX 8.0 QEMU x86_64 target configured, complete these two official QNX codelabs first:</p>
 <ul>
 <li><a href="https://qnx.github.io/codelabs/get-non-commercial-qnx-license/index.html" target="_blank">Get a Free Non-Commercial QNX License</a> (<code>get-non-commercial-qnx-license</code>)</li>
 <li><a href="https://qnx.github.io/codelabs/qsti-qemu-on-wsl/index.html" target="_blank">Quick Start Target Image (QSTI) on QEMU inside WSL</a> (<code>qsti-qemu-on-wsl</code>, or <code>setup-qsti-qemu-on-ubuntu</code> on native Ubuntu)</li>
 </ul>
-<h2 is-upgraded>Clone the lab repository and check your environment</h2>
-<p>Work inside a native Linux <code>ext4</code> directory (for example <code>~/projects/dev-zram</code>, not <code>/mnt/c/...</code> on WSL2):</p>
+<p>Clone the repository inside a native Linux <code>ext4</code> directory (for example <code>~/projects/dev-zram</code>, not <code>/mnt/c/...</code>), source <code>qnxsdp-env.sh</code>, and run the preflight check:</p>
 <pre><code language="language-bash" class="language-bash">sudo apt-get update &amp;&amp; sudo apt-get install -y \
   build-essential liblz4-dev libzstd-dev lz4 git openssh-client \
   python3 python3-venv qemu-system-x86
@@ -65,45 +61,38 @@
 mkdir -p ~/projects
 git clone https://github.com/RajdeepG7000/dev-zram.git ~/projects/dev-zram
 cd ~/projects/dev-zram
-</code></pre>
-<p>Source your QNX SDP 8.0 toolchain and run the preflight check:</p>
-<pre><code language="language-bash" class="language-bash">set +u
+
+set +u
 source ~/qnx800/qnxsdp-env.sh
 set -u
 
 ./scripts/check_env.sh
 </code></pre>
-<aside class="warning"><p><strong>Watch out for </strong><strong><code>QNX_HOST</code></strong><strong>:</strong> Sourcing <code>qnxsdp-env.sh</code> sets <code>QNX_HOST</code> to your host compiler directory (<code>~/qnx800/host/linux/x86_64</code>), which <code>qcc</code> depends on. Never reuse <code>QNX_HOST</code> as an SSH IP variable in scripts—use <code>TARGET_HOST=127.0.0.1</code> and <code>TARGET_PORT=2222</code> instead.</p>
+<aside class="warning"><p><strong>Watch out for </strong><strong><code>QNX_HOST</code></strong><strong>:</strong> Sourcing <code>qnxsdp-env.sh</code> sets <code>QNX_HOST</code> to your host toolchain directory (<code>~/qnx800/host/linux/x86_64</code>), which <code>qcc</code> requires. Never overwrite <code>QNX_HOST</code> with an SSH IP address—use <code>TARGET_HOST=127.0.0.1</code> and <code>TARGET_PORT=2222</code>.</p>
 </aside>
 
 
       </google-codelab-step>
     
-      <google-codelab-step label="Part 1: Build a Minimal Compressed RAM Driver" duration="6">
-        <p>Before touching a 3,000-line production driver, open <code>examples/mini_zram_resmgr.c</code>. In ~160 readable lines of C, it implements a complete compressed RAM Resource Manager exposing <code>/dev/zram_mini</code> (<code>64</code> pages x <code>4 KiB</code> = <code>256 KiB</code>) and <code>/dev/zram_mini.stats</code>.</p>
-<p>Let&#39;s walk through the four QNX 8.0 mechanisms inside <code>examples/mini_zram_resmgr.c</code>.</p>
-<h2 is-upgraded>1. Header order and attaching <code>/dev/zram_mini</code></h2>
-<p>On QNX SDP 8.0, always include <code>sys/iofunc.h</code> <strong>before </strong><code>sys/dispatch.h</code> so <code>RESMGR_HANDLE_T</code> and <code>RESMGR_OCB_T</code> resolve to <code>iofunc_attr_t</code> and <code>iofunc_ocb_t</code> rather than <code>void</code> under <code>-Werror</code>:</p>
+      <google-codelab-step label="Part 1: Build /dev/zram_mini in ~150 Lines of C" duration="5">
+        <p>Open <code>examples/mini_zram_resmgr.c</code> (<code>156</code> lines). It implements a complete starter Resource Manager exposing <code>/dev/zram_mini</code> (<code>64</code> pages x <code>4 KiB</code> = <code>256 KiB</code>) and <code>/dev/zram_mini.stats</code>.</p>
+<h2 is-upgraded>1. Header order and attaching device nodes</h2>
+<p>On QNX SDP 8.0, include <code>sys/iofunc.h</code> <strong>before </strong><code>sys/dispatch.h</code> so <code>RESMGR_HANDLE_T</code> and <code>RESMGR_OCB_T</code> resolve to <code>iofunc_attr_t</code> and <code>iofunc_ocb_t</code> rather than <code>void</code> under <code>-Werror</code>:</p>
 <pre><code language="language-c" class="language-c">#include &lt;sys/iofunc.h&gt;   /* Must precede &lt;sys/dispatch.h&gt; to type RESMGR_OCB_T */
 #include &lt;sys/dispatch.h&gt;
 #include &lt;sys/procmgr.h&gt;
 #include &lt;lz4/lz4.h&gt;
 </code></pre>
-<p>In <code>main()</code>, <code>dispatch_create_channel()</code> allocates the microkernel IPC channel, <code>iofunc_func_init()</code> populates POSIX defaults (so <code>stat()</code>, <code>lseek()</code>, and <code>close()</code> work out of the box), and <code>resmgr_attach()</code> registers both device nodes in <code>procnto</code>&#39;s pathname tree:</p>
-<pre><code language="language-c" class="language-c">iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &amp;cfuncs, _RESMGR_IO_NFUNCS, &amp;iofuncs);
-cfuncs.open   = mini_open;
-iofuncs.read  = mini_read;
-iofuncs.write = mini_write;
+<p>In <code>main()</code>, <code>dispatch_create_channel()</code> creates the IPC channel, <code>iofunc_func_init()</code> wires default POSIX handlers (<code>stat</code>, <code>lseek</code>, <code>close</code>), and <code>resmgr_attach()</code> registers both paths in <code>procnto</code>&#39;s pathname prefix tree:</p>
+<pre><code language="language-c" class="language-c">iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &amp;cf, _RESMGR_IO_NFUNCS, &amp;iof);
+cf.open = mini_open; iof.read = mini_read; iof.write = mini_write;
 
-resmgr_attach(dpp, &amp;rattr, &#34;/dev/zram_mini&#34;, _FTYPE_ANY, 0,
-              &amp;cfuncs, &amp;iofuncs, &amp;data_node.attr);
-resmgr_attach(dpp, &amp;rattr, &#34;/dev/zram_mini.stats&#34;, _FTYPE_ANY, 0,
-              &amp;cfuncs, &amp;iofuncs, &amp;stats_node.attr);
+resmgr_attach(dpp, &amp;ra, &#34;/dev/zram_mini&#34;, _FTYPE_ANY, 0, &amp;cf, &amp;iof, &amp;data_n.attr);
+resmgr_attach(dpp, &amp;ra, &#34;/dev/zram_mini.stats&#34;, _FTYPE_ANY, 0, &amp;cf, &amp;iof, &amp;stats_n.attr);
 </code></pre>
-<h2 is-upgraded>2. Daemonizing and locking down privileges (<code>procmgr_ability</code>)</h2>
-<p>Once <code>/dev/zram_mini</code> is attached, our storage driver never needs to spawn child processes, claim new paths, or map physical hardware memory. We detach cleanly with <code>procmgr_daemon()</code> and permanently lock out those abilities in both root and non-root domains:</p>
+<h2 is-upgraded>2. Post-attach privilege lockdown (<code>procmgr_ability</code>)</h2>
+<p>Once <code>/dev/zram_mini</code> is attached, a RAM storage server never needs to spawn processes, claim new paths, or map physical memory. <code>mini_zram_resmgr.c</code> detaches via <code>procmgr_daemon()</code> and permanently locks out unneeded abilities across both root and non-root domains:</p>
 <pre><code language="language-c" class="language-c">procmgr_daemon(EXIT_SUCCESS, PROCMGR_DAEMON_NOCHDIR);
-
 procmgr_ability(0,
     PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | PROCMGR_AID_SPAWN,
     PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | PROCMGR_AID_FORK,
@@ -111,37 +100,23 @@ procmgr_ability(0,
     PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | PROCMGR_AID_MEM_PHYS,
     PROCMGR_AID_EOL);
 </code></pre>
-<h2 is-upgraded>3. Supporting both <code>read</code>/<code>write</code> and <code>pread</code>/<code>pwrite</code> (<code>_IO_XTYPE_OFFSET</code>)</h2>
-<p>Standard <code>read()</code> and <code>write()</code> send <code>_IO_XTYPE_NONE</code> and advance <code>ocb->offset</code>. Concurrent clients calling <code>pread()</code> or <code>pwrite()</code> send <code>_IO_XTYPE_OFFSET</code> with a <code>struct _xtype_offset</code> header placed right after <code>msg->i</code> and expect <code>ocb->offset</code> to remain untouched:</p>
-<pre><code language="language-c" class="language-c">unsigned kind = xtype &amp; _IO_XTYPE_MASK;
-if (kind == _IO_XTYPE_NONE) {
-    *out_off = ocb-&gt;offset;
-    *out_update_ocb = true;
-} else if (kind == _IO_XTYPE_OFFSET) {
-    struct _xtype_offset xoff;
-    resmgr_msgread(ctp, &amp;xoff, sizeof(xoff), (size_t)ctp-&gt;offset + hdr_bytes);
-    *out_off = xoff.offset;
-    *out_update_ocb = false; /* Never mutate ocb-&gt;offset on pread/pwrite */
-}
-</code></pre>
-<h2 is-upgraded>4. Compressing 4 KiB pages with <code>liblz4</code> and zero-page tags</h2>
-<p>In <code>store_page()</code>, all-zero pages store a 0-byte tag (<code>comp_len = 0</code>), compressible pages shrink with <code>LZ4_compress_default()</code>, and uncompressible pages fall back to raw 4,096-byte storage so headers never expand data beyond 4 KiB.</p>
+<h2 is-upgraded>3. Compressing 4 KiB pages with <code>liblz4</code></h2>
+<p>In <code>mini_write()</code>, incoming bytes are copied out of the client&#39;s message buffer via <code>resmgr_msgread(ctp, ..., ctp->offset + sizeof(msg->i) + done)</code> and passed to <code>store_page()</code>, which compresses 4 KiB blocks with <code>LZ4_compress_default()</code> (falling back to raw 4,096-byte storage if incompressible so headers never expand a page).</p>
 
 
       </google-codelab-step>
     
-      <google-codelab-step label="Run and Test /dev/zram_mini on QNX 8.0" duration="4">
-        <p>Cross-compile <code>examples/mini_zram_resmgr.c</code> directly with <code>qcc</code> (linking QNX SDP 8.0&#39;s <code>-llz4</code>), start the QNX 8.0 QEMU VM, and copy <code>mini-zram</code> plus <code>liblz4.so.1</code> to <code>/tmp</code>:</p>
+      <google-codelab-step label="Compile and Run /dev/zram_mini on QNX 8.0" duration="3">
+        <p>Compile <code>examples/mini_zram_resmgr.c</code> directly with <code>qcc</code>, boot the QNX 8.0 QEMU VM, and copy <code>mini-zram</code> plus <code>liblz4.so.1</code> to <code>/tmp</code>:</p>
 <pre><code language="language-bash" class="language-bash">mkdir -p build/x86_64
 qcc -Vgcc_ntox86_64 -O2 -Wall -Wextra -Werror -std=gnu11 \
   examples/mini_zram_resmgr.c -o build/x86_64/mini-zram -llz4
 
 ./scripts/start_qemu.sh
-
 scp -P 2222 &#34;$QNX_TARGET/x86_64/usr/lib/liblz4.so.1&#34; \
   build/x86_64/mini-zram root@127.0.0.1:/tmp/
 </code></pre>
-<p>Now SSH into QNX 8.0, start <code>/tmp/mini-zram</code>, pour live QNX <code>slog2info</code> system logs into <code>/dev/zram_mini</code>, write four all-zero pages at page offset 20, and read back the decompressed logs:</p>
+<p>SSH into QNX 8.0, launch <code>/tmp/mini-zram</code>, redirect live QNX <code>slog2info</code> logs into <code>/dev/zram_mini</code>, check the compression ratio, and read back the decompressed log lines:</p>
 <pre><code language="language-bash" class="language-bash">ssh -p 2222 root@127.0.0.1 &#39;
   export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin
   export LD_LIBRARY_PATH=/tmp:/proc/boot:/system/lib:/lib:/usr/lib
@@ -149,110 +124,74 @@ scp -P 2222 &#34;$QNX_TARGET/x86_64/usr/lib/liblz4.so.1&#34; \
   slay -f mini-zram &gt;/dev/null 2&gt;&amp;1 || true
   /tmp/mini-zram
   ls -la /dev/zram_mini*
-
   slog2info &gt; /dev/zram_mini
   cat /dev/zram_mini.stats
-
-  dd if=/dev/zero of=/dev/zram_mini bs=4096 count=4 seek=20 conv=notrunc
-  cat /dev/zram_mini.stats
-
   head -n 3 /dev/zram_mini
   slay -f mini-zram &gt;/dev/null 2&gt;&amp;1 || true
 &#39;
 </code></pre>
 <p>Expected output (measured on QNX 8.0 QEMU + KVM):</p>
-<pre><code language="language-text" class="language-text">-rw-rw----  1 root root 262144 2026-12-08 17:21 /dev/zram_mini
--r--r--r--  1 root root      0 2026-12-08 17:21 /dev/zram_mini.stats
-device=/dev/zram_mini pages_used=8/64 zero_pages=0 logical_bytes=32768 compressed_bytes=8242 ratio=3.98x
-4+0 records in
-4+0 records out
-16384 bytes (16 K) copied, 0.001 s, 16 M/s
-device=/dev/zram_mini pages_used=12/64 zero_pages=4 logical_bytes=49152 compressed_bytes=8242 ratio=5.96x
-Dec 08 17:20:58.913               pci_server.28676              pci_log*     0  INFO ,1,-10,0 [28676:1]:
-Dec 08 17:20:58.913               pci_server.28676              pci_log      0  INFO ,1,-10,0 [28676:1]: + PCI Server v3.2 init start +
-Dec 08 17:20:59.243               pci_server.28676              pci_log      0  INFO ,1,-10,0 [28676:1]: + PCI Server v3.2 init complete, OK [(PCI_ERR_OK)] +
+<pre><code language="language-text" class="language-text">-rw-rw----  1 root root 262144 2026-12-08 17:32 /dev/zram_mini
+-r--r--r--  1 root root      0 2026-12-08 17:32 /dev/zram_mini.stats
+device=/dev/zram_mini pages=8/64 logical=32768B compressed=8217B ratio=3.99x
+Dec 08 17:32:42.927               pci_server.28676              pci_log*     0  INFO ,1,-10,0 [28676:1]:
+Dec 08 17:32:42.927               pci_server.28676              pci_log      0  INFO ,1,-10,0 [28676:1]: + PCI Server v3.2 init start +
+Dec 08 17:32:43.241               pci_server.28676              pci_log      0  INFO ,1,-10,0 [28676:1]: + PCI Server v3.2 init complete, OK [(PCI_ERR_OK)] +
 </code></pre>
-<p>Notice two things right away:</p>
-<ol type="1">
-<li><code>32,768</code> bytes of live QNX <code>slog2</code> logs compressed down to <code>8,242</code> bytes (<strong><code>3.98x</code></strong>) and decompressed back line-for-line via <code>head</code>.</li>
-<li>Writing 4 zero pages (<code>16,384</code> bytes) increased <code>pages_used</code> from <code>8</code> to <code>12</code>, while <code>compressed_bytes</code> stayed at <strong><code>8,242</code></strong> (<code>0</code> extra bytes)—which also illustrates why real storage benchmarks should always report ratios <strong>both with and without zero pages</strong>.</li>
-</ol>
+<p>In 156 lines of C, <code>32,768</code> bytes of live QNX <code>slog2</code> logs compressed down to <code>8,217</code> bytes (<strong><code>3.99x</code></strong>) and decompressed back line-for-line.</p>
 
 
       </google-codelab-step>
     
-      <google-codelab-step label="Part 2: Four RTOS Traps That Full dev-zram Solves" duration="4">
-        <p><code>mini_zram_resmgr.c</code> works cleanly for simple shell redirects, <strong>but it breaks under real RTOS workloads</strong>. Scaling from a 160-line prototype to the full <code>dev-zram</code> driver (<code>src/dev_zram.c</code> and <code>src/zram_store.c</code>) solves four concrete engineering traps:</p>
-<ol type="1">
-<li><strong>Trap 1 — </strong><strong><code>malloc()</code></strong><strong> per page fragments RAM and stalls threads:</strong> Calling <code>malloc(740)</code> and <code>free()</code> on every 4 KiB write fragments the heap over hours of logging and contends on allocator locks. Full <code>dev-zram</code> pre-allocates one contiguous <code>mmap(MAP_PRIVATE | MAP_ANON)</code> arena at startup serving <strong>12 fixed size classes</strong> (<code>128..4096 B</code>), reserves its worker pool (<code>POOL_FLAG_RESERVE</code>), uses a static 64-slot <code>iofunc_funcs_t</code> OCB bitmap so <code>open()</code>/<code>close()</code> never touch the heap, and compresses with a stack-allocated <code>LZ4_stream_t</code> (<code>runtime_malloc_calls = 0</code>).</li>
-<li><strong>Trap 2 — A single lock causes priority inversion:</strong> A single-threaded loop makes high-priority callers wait behind slow compressions. Full <code>dev-zram</code> runs LZ4 and Zstd <strong>outside</strong> locks, then swaps page pointers under <strong>16 </strong><strong><code>PTHREAD_PRIO_INHERIT</code></strong><strong> stripe mutexes</strong> (<code>16</code> stripes keep lock contention low while requiring 4x fewer <code>SyncMutexLock</code> microkernel traps during whole-device snapshots than <code>64</code> stripes).</li>
-<li><strong>Trap 3 — Continuous logging overwrites pre-crash evidence:</strong> Full <code>dev-zram</code> adds typed <code>devctl.h</code> commands (<code>DCMD_ZRAM_SNAPSHOT</code>) that bump slot reference counts in O(N) (<code>under 50 us</code> worst-case measured), exposing an immutable pre-incident view at <code>/dev/zram0.snap</code> while live writes fork Copy-on-Write slots. An optional Priority-8 <code>libzstd</code> (<code>zstd/zstd.h</code>) background thread compacts cold LZ4 pages while skipping CoW-shared slots.</li>
-<li><strong>Trap 4 — Mounting </strong><strong><code>fs-qnx6.so</code></strong><strong> requires block-driver contracts:</strong> Formatting a filesystem with <code>mkqnx6fs</code> over <code>devb-loopback</code> fails on a naive file server. <code>src/dev_zram.c</code> implements <code>IOFUNC_PC_SYNC_IO</code> + <code>io_sync</code>, <code>S_IFREG</code> <code>512</code>-byte block geometry (<code>st_blocks</code>), <code>DCMD_CAM_DEVINFO</code> (<code>DEV_NON_ROTATING</code>, 4096-byte sectors), 512-byte boot-sector sub-page probes, and multi-IOV scatter-gather transfers.</li>
-</ol>
-<aside class="special"><p><strong>Caller-priority scope:</strong> On direct writes to <code>/dev/zram0</code>, <code>zram_io_write</code> inspects <code>ctp->info.priority</code> (<code>>= --rt-prio-cutoff</code>, default <code>15</code>) to track real-time fast-path writes (<code>rt_fastpath_writes</code>). Writes sent through a mounted filesystem (<code>/mnt/zram</code>) arrive from <code>devb-loopback</code> / <code>io-blk.so</code> cache threads and carry the block driver&#39;s thread priority rather than the original app&#39;s priority.</p>
+      <google-codelab-step label="Part 2: Four RTOS Traps Solved in Full dev-zram" duration="5">
+        <p><code>mini_zram_resmgr.c</code> is great for learning the Resource Manager loop, <strong>but four RTOS traps break it under real workloads</strong>. Inspect <code>src/dev_zram.c</code> and <code>src/zram_store.c</code> to see how full <code>dev-zram</code> solves each one:</p>
+<h2 is-upgraded>Trap 1: Concurrent <code>pread()</code> / <code>pwrite()</code> (<code>_IO_XTYPE_OFFSET</code>)</h2>
+<p>Notice <code>mini_read</code> rejected any <code>xtype != _IO_XTYPE_NONE</code>. Multi-threaded clients and block drivers issue <code>pread()</code> and <code>pwrite()</code>, which set <code>_IO_XTYPE_OFFSET</code> and place a <code>struct _xtype_offset</code> right after <code>msg->i</code> without mutating <code>ocb->offset</code>:</p>
+<pre><code language="language-c" class="language-c">/* src/dev_zram.c: stateless pread()/pwrite() vs stateful read()/write() */
+if (xtype == _IO_XTYPE_NONE) {
+    req_offset = ocb-&gt;offset;
+    update_ocb = true;
+} else if (xtype == _IO_XTYPE_OFFSET) {
+    struct _xtype_offset xoff;
+    if (resmgr_msgread(ctp, &amp;xoff, sizeof(xoff),
+                       (size_t)ctp-&gt;offset + sizeof(msg-&gt;i)) != (ssize_t)sizeof(xoff))
+        return EFAULT;
+    req_offset = xoff.offset;
+    update_ocb = false; /* Never touch ocb-&gt;offset on pread/pwrite */
+}
+</code></pre>
+<h2 is-upgraded>Trap 2: Heap fragmentation and lock contention (<code>runtime_malloc_calls = 0</code>)</h2>
+<p>Calling <code>malloc(len)</code> on every 4 KiB write fragments the heap over hours of logging and stalls real-time callers on allocator locks:</p>
+<ul>
+<li><strong>Static OCB &amp; worker pools (</strong><strong><code>src/dev_zram.c</code></strong><strong>):</strong> Binds a 64-slot bitmap OCB allocator via <code>iofunc_funcs_t</code> and pre-reserves worker threads with <code>POOL_FLAG_RESERVE</code>.</li>
+<li><strong>12-class </strong><strong><code>mmap</code></strong><strong> slab &amp; 16 PI stripes (</strong><strong><code>src/zram_store.c</code></strong><strong>):</strong> Carves one startup <code>mmap(MAP_PRIVATE | MAP_ANON)</code> arena into 4 KiB backing pages serving <strong>12 size classes</strong> (<code>128..4096 B</code>) with O(1) free-page reclamation and zero-page deduplication (<code>ZRAM_PAGE_ZERO</code>, <code>0</code> slab bytes). Stack <code>LZ4_compress_fast_extState()</code> runs <strong>outside 16 </strong><strong><code>PTHREAD_PRIO_INHERIT</code></strong><strong> stripe mutexes</strong> (<code>16</code> stripes keep contention low while cutting whole-device snapshot <code>SyncMutexLock</code> kernel traps 4x compared to <code>64</code> stripes).</li>
+</ul>
+<h2 is-upgraded>Trap 3: Freezing crash evidence (<code>DCMD_ZRAM_SNAPSHOT</code> + CoW)</h2>
+<p><code>include/zram_protocol.h</code> defines typed <code>devctl.h</code> commands (<code>__DIOF</code>, <code>__DIOT</code>, <code>__DIOTF</code>). <code>DCMD_ZRAM_SNAPSHOT</code> bumps slot reference counts in O(N) (<code>1–46 us</code> measured), exposing an immutable pre-incident view at <code>/dev/zram0.snap</code> while subsequent live writes fork Copy-on-Write slots (<code>--bg-zstd</code> compacts cold LZ4 pages via pre-warmed <code>ZSTD_CCtx</code> while skipping CoW-shared slots).</p>
+<h2 is-upgraded>Trap 4: Mounting <code>fs-qnx6.so</code> over <code>devb-loopback</code></h2>
+<p>Formatting <code>mkqnx6fs</code> fails on a naive file server. <code>src/dev_zram.c</code> satisfies <code>io-blk.so</code> by advertising <code>IOFUNC_PC_SYNC_IO</code> + <code>io_sync</code> returning <code>EOK</code>, <code>S_IFREG</code> <code>512</code>-byte <code>st_blocks</code> geometry, <code>DCMD_CAM_DEVINFO</code> (<code>DEV_NON_ROTATING</code>, 4096-byte sectors), 512-byte boot-sector probes, multi-IOV scatter-gather transfers, and <code>SH_DENYNO</code> concurrent opens.</p>
+<aside class="special"><p><strong>Caller-priority scope:</strong> Direct <code>/dev/zram0</code> writes inspect <code>ctp->info.priority</code> (<code>>= --rt-prio-cutoff</code>, default <code>15</code>) to count <code>rt_fastpath_writes</code>. Writes through a mounted filesystem (<code>/mnt/zram</code>) arrive from <code>devb-loopback</code> / <code>io-blk.so</code> cache threads and carry the block driver&#39;s priority.</p>
 </aside>
 
 
       </google-codelab-step>
     
-      <google-codelab-step label="Build Full dev-zram and Test Copy-on-Write Snapshots" duration="5">
-        <p>Run the host Linux <code>gcc</code> unit + 50,000-op churn tests (<code>runtime_malloc_calls = 0</code>), then cross-compile all QNX 8.0 binaries for both <code>x86_64</code> and <code>aarch64le</code>:</p>
-<pre><code language="language-bash" class="language-bash">make test-host
-make qnx
-ls -lh build/x86_64/ build/aarch64le/
+      <google-codelab-step label="Hands-On: CoW Snapshots and Mounting fs-qnx6" duration="4">
+        <p>Run the host 50,000-op churn tests (<code>runtime_malloc_calls = 0</code>), cross-compile all QNX 8.0 binaries (<code>x86_64</code> and <code>aarch64le</code>), and stage them onto QEMU:</p>
+<pre><code language="language-bash" class="language-bash">make test-host &amp;&amp; make qnx
+./scripts/stage_qnx_guest.sh
 </code></pre>
-<aside class="special"><p><strong>Threads and </strong><strong><code>slog2</code></strong><strong> on </strong><strong><code>qcc</code></strong><strong>:</strong> Notice <code>Makefile</code> links <code>-llz4 -lzstd -lslog2</code> without <code>-pthread</code> on <code>qcc</code>—POSIX threads and <code>PTHREAD_PRIO_INHERIT</code> mutexes live natively inside QNX <code>libc</code>. (<code>aarch64le</code> binaries cross-compile cleanly for boards like Raspberry Pi 5; this codelab runtime-verifies on <code>x86_64</code> QEMU + KVM.)</p>
+<aside class="special"><p><strong>POSIX threads on </strong><strong><code>qcc</code></strong><strong>: </strong><code>Makefile</code> links <code>-llz4 -lzstd -lslog2</code> without <code>-pthread</code> because <code>pthread_*</code> and <code>PTHREAD_PRIO_INHERIT</code> live natively in QNX <code>libc</code>.</p>
 </aside>
-<h2 is-upgraded>Run the Copy-on-Write snapshot client (<code>examples/hello_cow_snap.c</code>)</h2>
-<p>Open <code>examples/hello_cow_snap.c</code>. It writes a 4 KiB pre-incident frame to <code>/dev/zram0</code>, freezes a zero-copy snapshot with <code>devctl(fd, DCMD_ZRAM_SNAPSHOT, ...)</code>, overwrites block <code>0</code> on <code>/dev/zram0</code>, and reads <code>/dev/zram0.snap</code> to verify Copy-on-Write isolation:</p>
-<pre><code language="language-c" class="language-c">pwrite(fd, before_page, sizeof(before_page), 0);
-
-zram_snap_info_t snap = {0};
-devctl(fd, DCMD_ZRAM_SNAPSHOT, &amp;snap, sizeof(snap), NULL);
-
-pwrite(fd, after_page, sizeof(after_page), 0);
-
-int sfd = sopen(&#34;/dev/zram0.snap&#34;, O_RDONLY, SH_DENYNO);
-pread(fd,  live_read, sizeof(live_read), 0);
-pread(sfd, snap_read, sizeof(snap_read), 0);
-</code></pre>
-<p>Stage the full driver and tools onto QEMU and run <code>hello-cow-snap</code>:</p>
-<pre><code language="language-bash" class="language-bash">./scripts/stage_qnx_guest.sh
-
-ssh -p 2222 root@127.0.0.1 &#39;
+<p>Now start <code>dev-zram</code>, run <code>examples/hello_cow_snap.c</code> (which writes <code>"BEFORE_COLLISION_FRAME_001"</code>, fires <code>DCMD_ZRAM_SNAPSHOT</code>, overwrites block 0 with <code>"AFTER_OVERWRITE_LIVE_SLOT"</code>, and reads both <code>/dev/zram0</code> and <code>/dev/zram0.snap</code>), and mount a power-safe <strong><code>fs-qnx6.so</code></strong> filesystem at <code>/mnt/zram</code>:</p>
+<pre><code language="language-bash" class="language-bash">ssh -p 2222 root@127.0.0.1 &#39;
   export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin
   export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
 
-  slay -f dev-zram &gt;/dev/null 2&gt;&amp;1 || true
+  slay -f devb-loopback dev-zram &gt;/dev/null 2&gt;&amp;1 || true
   /tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --daemon
   /tmp/hello-cow-snap
-  pidin -p dev-zram
   slog2info | grep -i dev-zram | tail -n 3
-&#39;
-</code></pre>
-<p>Expected output (measured on QNX 8.0 QEMU + KVM):</p>
-<pre><code language="language-text" class="language-text">[PASS] CoW snapshot gen=1 pages_ref=1 snapshot_latency_us=1 | live=&#34;AFTER_OVERWRITE_LIVE_SLOT&#34; | snap=&#34;BEFORE_COLLISION_FRAME_001&#34;
-     pid tid name                         prio STATE          Blocked
- 1228823   1 tmp/dev-zram                  10r SIGWAITINFO
- 1228823   2 tmp/dev-zram                   8r CONDVAR        (0x57f0c84ea8)
- 1228823   3 tmp/dev-zram                  10r RECEIVE        1
- 1228823   4 tmp/dev-zram                  10r RECEIVE        1
- 1228823   5 tmp/dev-zram                  10r RECEIVE        1
- 1228823   6 tmp/dev-zram                  10r RECEIVE        1
-dev_zram.1228823 main* 100 dev-zram online: dev=/dev/zram0 size=33554432B slab_arena=16777216B mem_limit=16777216B threads=4(reserve) ocb_pool=64 runmask=0x1 bg_zstd=on rt_cutoff=15
-dev_zram.1228823 main  101 dev-zram procmgr_ability sandbox locked (denied: SPAWN,FORK,PATHSPACE,MOUNTIFS,SETUID,SETGID,CHROOT,REBOOT,MEM_PHYS)
-dev_zram.1228823 main  105 dev-zram: CoW snapshot gen=1 pages_ref=1 latency_us=1 on /dev/zram0.snap
-</code></pre>
-
-
-      </google-codelab-step>
-    
-      <google-codelab-step label="Mount a Power-Safe QNX6 Filesystem (/mnt/zram)" duration="4">
-        <p>Because <code>dev-zram</code> satisfies <code>devb-loopback</code> and <code>io-blk.so</code>&#39;s sync and geometry contracts, normal POSIX applications can write files to a power-safe <strong><code>fs-qnx6.so</code></strong> mount without knowing <code>dev-zram</code> exists underneath.</p>
-<p>Run on the QNX 8.0 target over SSH:</p>
-<pre><code language="language-sh" class="language-sh">ssh -p 2222 root@127.0.0.1 &#39;
-  export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin
-  export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
 
   devb-loopback blk cache=512k,vnode=256,ncache=256,delwri=0 \
     loopback nio=0,denyno,blksz=4096,fd=/dev/zram0 &amp;
@@ -260,58 +199,51 @@ dev_zram.1228823 main  105 dev-zram: CoW snapshot gen=1 pages_ref=1 latency_us=1
   mkqnx6fs -q /dev/lo0
   mount -t qnx6 /dev/lo0 /mnt/zram
   df -k /mnt/zram
-  slog2info &gt; /mnt/zram/boot.log
-  zramctl status /dev/zram0
 &#39;
 </code></pre>
-<aside class="warning"><p><strong>Read-only IFS root tip:</strong> On <code>mkqnximage</code> QEMU guests, <code>/</code> is a read-only boot image, so <code>mkdir /mnt/zram</code> fails with <code>ENOSYS</code>. Because QNX mountpoints live in <code>procnto</code>&#39;s in-memory pathname prefix tree, <code>mount -t qnx6 /dev/lo0 /mnt/zram</code> creates <code>/mnt/zram</code> directly without <code>mkdir</code>.</p>
+<p>Expected output (measured on QNX 8.0 QEMU + KVM):</p>
+<pre><code language="language-text" class="language-text">[PASS] CoW snapshot gen=1 pages_ref=1 snapshot_latency_us=1 | live=&#34;AFTER_OVERWRITE_LIVE_SLOT&#34; | snap=&#34;BEFORE_COLLISION_FRAME_001&#34;
+dev_zram.1228823 main* 100 dev-zram online: dev=/dev/zram0 size=33554432B slab_arena=16777216B mem_limit=16777216B threads=4(reserve) ocb_pool=64 runmask=0x1 bg_zstd=on rt_cutoff=15
+dev_zram.1228823 main  101 dev-zram procmgr_ability sandbox locked (denied: SPAWN,FORK,PATHSPACE,MOUNTIFS,SETUID,SETGID,CHROOT,REBOOT,MEM_PHYS)
+dev_zram.1228823 main  105 dev-zram: CoW snapshot gen=1 pages_ref=1 latency_us=1 on /dev/zram0.snap
+/dev/lo0                 31856        16     31840       1%  /mnt/zram/
+</code></pre>
+<aside class="warning"><p><strong>Read-only IFS root tip: </strong><code>/</code> on <code>mkqnximage</code> QEMU guests is read-only (<code>mkdir /mnt/zram</code> returns <code>ENOSYS</code>), so let <code>mount -t qnx6 /dev/lo0 /mnt/zram</code> register <code>/mnt/zram</code> directly in <code>procnto</code>&#39;s pathname tree.</p>
 </aside>
 
 
       </google-codelab-step>
     
-      <google-codelab-step label="Trace Microkernel IPC with tracelogger" duration="3">
-        <p>Started with <code>--trace</code>, <code>dev-zram</code> emits custom user events into <code>procnto-smp-instr</code>&#39;s kernel trace buffer via <code>TraceEvent(_NTO_TRACE_INSERTUSRSTREVENT, ...)</code>.</p>
-<p>Capture a 2-second <code>.kev</code> trace on QNX 8.0 while running I/O, copy it back to your host, and decode it with <code>traceprinter</code>:</p>
-<pre><code language="language-bash" class="language-bash"># On QNX 8.0 target (unmount /mnt/zram first and restart dev-zram with --trace):
-ssh -p 2222 root@127.0.0.1 &#39;
+      <google-codelab-step label="Trace IPC and Prove devb-ram Baseline &amp; SIGKILL Recovery" duration="3">
+        <h2 is-upgraded>1. Trace <code>MsgReceivev</code> / <code>MsgReplyv</code> with <code>tracelogger</code></h2>
+<p>Restart <code>dev-zram</code> with <code>--trace</code> (<code>TraceEvent</code>), capture a 2-second <code>.kev</code> kernel trace on QNX 8.0, and decode it on the host with <code>traceprinter</code>:</p>
+<pre><code language="language-bash" class="language-bash">ssh -p 2222 root@127.0.0.1 &#39;
   export PATH=/tmp/qnx_stage/bin:/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin
   export LD_LIBRARY_PATH=/tmp/qnx_stage/lib:/proc/boot:/system/lib:/lib:/usr/lib
   umount -f /mnt/zram 2&gt;/dev/null || true
   slay -f devb-loopback dev-zram 2&gt;/dev/null || true
   sleep 1
   /tmp/dev-zram --device /dev/zram0 --size 32M --mem-limit 16M --threads 4 --bg-zstd --runmask 0x1 --trace --daemon
-
   /system/bin/tracelogger -w -n 0 -F 2 -s 2 -f /dev/shmem/zram_trace.kev &amp;
   /tmp/zram-bench --device /dev/zram0 --json /tmp/zram_bench_trace.json
   wait
 &#39;
-
-# On Linux / WSL2 host:
 scp -P 2222 root@127.0.0.1:/dev/shmem/zram_trace.kev /tmp/zram_trace.kev
 traceprinter -f /tmp/zram_trace.kev -o /tmp/zram_trace.txt
-grep -E &#34;dev-zram|zram &#34; /tmp/zram_trace.txt | head -n 6
 </code></pre>
-<p>Decoded trace excerpt (<code>examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt</code>):</p>
+<p>Decoded trace slice (<code>examples/real_qnx8_qemu/qnx8_kernel_trace_excerpt.txt</code>):</p>
 <pre><code language="language-text" class="language-text">t:0x1280c71be5 CPU:01 PROCESS  :PROCCREATE_NAME  ppid:1228822 pid:1228823 name:tmp/dev-zram
 t:0x1280f92275 CPU:00 COMM     :REC_MESSAGE      rcvid:0x00010001 pid:1228823
 t:0x1280fabd69 CPU:00 USREVENT :EVENT:101        STR:&#34;zram read off=0xe8000 len=4096 prio=10&#34;
 t:0x1280fad58b CPU:00 KER_CALL :MSG_REPLYV/15    ret_val:0
 </code></pre>
-
-
-      </google-codelab-step>
-    
-      <google-codelab-step label="Benchmark Against devb-ram and Test SIGKILL Recovery" duration="4">
-        <p>Every storage claim needs an honest baseline. Run the on-target QNX unit suite, the apples-to-apples <code>16 MiB</code> comparison against QNX&#39;s stock uncompressed <code>devb-ram</code> driver, the 13-file real-data corpus benchmark, and the <code>SIGKILL</code> fault-containment test:</p>
+<h2 is-upgraded>2. Run the <code>16 MiB</code> <code>devb-ram</code> baseline, 13-file corpus, and <code>SIGKILL</code> proofs</h2>
 <pre><code language="language-bash" class="language-bash">./scripts/verify_qnx_target_tests.sh     # 6/6 native unit &amp; 50k-op churn suites on QNX 8.0
-./scripts/verify_baseline_vs_devbram.sh  # 16 MiB devb-ram vs 16 MiB dev-zram
-./scripts/bench_real_data.sh             # 13-file real QNX + CAN + robotics corpus
+./scripts/verify_baseline_vs_devbram.sh  # 16 MiB stock devb-ram vs 16 MiB dev-zram
+./scripts/bench_real_data.sh             # 13-file real QNX + CAN + LeRobot corpus
 ./scripts/verify_crash_isolation.sh      # 2x SIGKILL while a 500 Hz loop runs on Core 1
 </code></pre>
-<aside class="special"><p><strong>Same reservation, more stored data:</strong> Both <code>devb-ram</code> and <code>dev-zram</code> reserve and prefault their <code>16 MiB</code> arena upfront. The win is storing more data before <code>ENOSPC</code>, not shrinking the boot-time reservation.</p>
-</aside>
-<h2 is-upgraded>Measured <code>16 MiB</code> baseline (<code>Measured on QNX 8.0 QEMU + KVM</code>)</h2>
+<p>Both <code>devb-ram</code> and <code>dev-zram</code> reserve their <code>16 MiB</code> arena upfront (<code>Measured on QNX 8.0 QEMU + KVM</code>):</p>
 <table>
 <tr><td colspan="1" rowspan="1"><p>Workload (<code>16 MiB</code> reserved each)</p>
 </td><td colspan="1" rowspan="1"><p><code>devb-ram</code> stored</p>
@@ -325,79 +257,32 @@ t:0x1280fad58b CPU:00 KER_CALL :MSG_REPLYV/15    ret_val:0
 </td><td colspan="1" rowspan="1"><p><code>104.87 -> 111.57 MB/s</code> (<code>+6.39%</code>)</p>
 </td><td colspan="1" rowspan="1"><p><code>137.39 -> 119.85 MB/s</code> (<code>-12.77%</code>)</p>
 </td></tr>
-<tr><td colspan="1" rowspan="1"><p>Mixed <code>slog2</code> + trace + <code>procnto-smp-instr</code> ELF</p>
+<tr><td colspan="1" rowspan="1"><p>Mixed <code>slog2</code> + trace + <code>procnto</code> ELF</p>
 </td><td colspan="1" rowspan="1"><p><code>16.0 MiB</code></p>
 </td><td colspan="1" rowspan="1"><p><strong><code>27.12 MiB</code></strong><strong> (</strong><strong><code>1.70x</code></strong><strong>)</strong></p>
 </td><td colspan="1" rowspan="1"><p><code>113.57 -> 90.70 MB/s</code> (<code>-20.14%</code>)</p>
 </td><td colspan="1" rowspan="1"><p><code>137.25 -> 122.86 MB/s</code> (<code>-10.48%</code>)</p>
 </td></tr>
 </table>
-<p>Across the 13-file real-data corpus (<code>11.32 MB</code>, <code>13/13</code> CRC32 PASS), <code>dev-zram</code> measured <strong><code>1.81x</code></strong></p>
-<p><strong> with zeros / </strong></p>
-<p><strong><code>1.72x</code></strong></p>
-<p><strong> without</strong> on <code>liblz4</code> (matching <code>1.80x</code> from 4 KB <code>lz4</code> CLI) and <strong><code>2.33x</code></strong></p>
-<p><strong> / </strong></p>
-<p><strong><code>2.21x</code></strong> with idle <code>libzstd</code> compaction (<code>slog2</code>: <code>4.34x</code> -&gt; <code>6.45x</code>; kernel traces: <code>2.71x</code> -&gt; <code>4.47x</code>; camera PNG/JPEG control: <strong><code>1.00x</code></strong> raw fallback).</p>
-<h2 is-upgraded>Force-killing the driver (<code>SIGKILL</code>)</h2>
-<p>Because <code>dev-zram</code> is a user-space process rather than an in-kernel module, killing it mid-write never panics the OS:</p>
-<pre><code language="language-sh" class="language-sh">slay -f -s SIGKILL dev-zram
-sleep 0.2
-ls /dev/zram0*    # vanishes cleanly when the process exits
-dev-zram --device /dev/zram0 --size 64M --mem-limit 16M --bg-zstd --runmask 0x1 --daemon
-ls /dev/zram0*    # back online in ~22 ms
-</code></pre>
-<p>In <code>examples/real_qnx8_qemu/crash_isolation_report.json</code>, two forced <code>SIGKILL</code> crashes (<code>PID 1228822 -> 1658904 -> 2121752</code>) recovered in <strong>22.26 ms</strong> mean time (<code>kernel_panic = false</code>, post-restart I/O verified), while a wired <code>500 Hz</code> control loop on Core 1 recorded <strong>0 deadline misses</strong> (<code>p50 = 43.46 us</code>, <code>p99 = 212.79 us</code>).</p>
-
-
-      </google-codelab-step>
-    
-      <google-codelab-step label="Optional: Core-Isolated 500 Hz Flight Recorder" duration="2">
-        <p>To see how a hard real-time control loop uses <code>dev-zram</code> as a zero-flash crash recorder without ever blocking on storage I/O, inspect <code>tools/qnx_arm_rt_ctrl.c</code>:</p>
 <ul>
-<li><strong>Core 1 — Real-time control thread (</strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 25, </strong><strong><code>500 Hz</code></strong><strong>):</strong> Locks memory with <code>mlockall()</code>, performs zero file or socket calls, and pushes 256-byte state frames into a lock-free single-producer/single-consumer (<code>SPSC</code>) ring buffer (<code>0</code> missed deadlines across <code>2,995</code> simulated 6-DOF robot frames; <code>+8.90 us</code> <code>p99</code> jitter delta under <code>182k+</code> Core-0 operations).</li>
-<li><strong>Core 0 — Flight-recorder thread (</strong><strong><code>SCHED_FIFO</code></strong><strong> Priority 16):</strong> Drains the ring buffer into <code>/dev/zram0</code> (<code>4.21x</code> compression, <code>0 B</code> flash writes).</li>
-<li><strong>Collision freeze &amp; replay:</strong> When the simulated arm hits a bumper at <code>t = 3.99 s</code>, Core 1 halts in <code>0.17 us</code> (QNX-internal) and Core 0 triggers <code>DCMD_ZRAM_SNAPSHOT</code> in <code>15.0 us</code>, preserving the last <code>1,500</code> pre-collision frames on <code>/dev/zram0.snap</code> (<code>1,500/1,500</code> CRC32 verified).</li>
+<li><strong>13-file real-data corpus (</strong><strong><code>11.32 MB</code></strong><strong>, </strong><strong><code>13/13</code></strong><strong> CRC32 PASS): </strong><code>1.81x</code> with zeros / <code>1.72x</code> without on <code>liblz4</code> (<code>1.80x</code> 4 KB <code>lz4</code> CLI) and <code>2.33x</code> / <code>2.21x</code> with idle <code>libzstd</code> (<code>slog2</code>: <code>4.34x</code> -&gt; <code>6.45x</code>; camera PNG/JPEG control: <strong><code>1.00x</code></strong> raw fallback).</li>
+<li><strong><code>2x SIGKILL</code></strong><strong> fault containment (</strong><strong><code>crash_isolation_report.json</code></strong><strong>):</strong> Force-killing <code>dev-zram</code> mid-write (<code>slay -f -s SIGKILL dev-zram</code>) across 3 PIDs (<code>1228822 -> 1658904 -> 2121752</code>) recovered in <strong>22.26 ms</strong> mean time (<code>kernel_panic = false</code>, post-restart I/O verified) while a wired <code>500 Hz</code> loop on Core 1 recorded <strong>0 deadline misses</strong>.</li>
 </ul>
-<pre><code language="language-bash" class="language-bash">./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify
-</code></pre>
-<p><em>(In live interactive GUI mode — running </em></p>
-<p><em><code>./demos/physical_ai_arm/run_physical_ai_demo.sh</code></em></p>
-<p><em> with a display attached — use </em></p>
-<p><em><code>[6]</code></em></p>
-<p><em> Slide Rail Hazard, </em></p>
-<p><em><code>[7]</code></em></p>
-<p><em> Replay </em></p>
-<p><em><code>/dev/zram0.snap</code></em></p>
-<p><em>, </em></p>
-<p><em><code>[8]</code></em></p>
-<p><em> Reset, and </em></p>
-<p><em><code>[9]</code></em></p>
-<p><em> Pause inside the 3D window, or </em></p>
-<p><em><code>c</code></em></p>
-<p><em>/</em></p>
-<p><em><code>r</code></em></p>
-<p><em>/</em></p>
-<p><em><code>x</code></em></p>
-<p><em>/</em></p>
-<p><em><code>p</code></em></p>
-<p><em> in the terminal.)</em></p>
-<p>You can also explore the slab allocator, Copy-on-Write page forking, and <code>16 MiB</code> <code>devb-ram</code> comparison visually in the single-page interactive explainer at <a href="https://rajdeepg7000.github.io/dev-zram/" target="_blank">rajdeepg7000.github.io/dev-zram</a>.</p>
 
 
       </google-codelab-step>
     
-      <google-codelab-step label="Wrap-Up and Next Steps" duration="2">
-        <p>Shut down the background QEMU VM cleanly when finished:</p>
+      <google-codelab-step label="Wrap-Up and Going Further" duration="2">
+        <p>Stop the background QEMU VM cleanly when finished:</p>
 <pre><code language="language-bash" class="language-bash">cd ~/projects/dev-zram
 ./scripts/stop_qemu.sh
 </code></pre>
-<h2 is-upgraded>Choosing the right workloads</h2>
+<h2 is-upgraded>Going further</h2>
 <ul>
-<li><strong>Strong fit (</strong><strong><code>1.7x – 6.4x</code></strong><strong>): </strong><code>slog2</code> diagnostic logs, <code>tracelogger</code> <code>.kev</code> and decoded traces, CAN/robotics telemetry buffers, ELF binaries, and <code>dumper</code> crash cores.</li>
-<li><strong>Poor fit (</strong><strong><code>1.00x</code></strong><strong>):</strong> Already-compressed JPEG/PNG images, H.264/H.265 video, or encrypted files—<code>dev-zram</code> detects uncompressible 4 KiB pages and stores them raw without header bloat, so they match <code>devb-ram</code> 1:1.</li>
+<li><strong>Core-isolated </strong><strong><code>500 Hz</code></strong><strong> flight recorder (</strong><strong><code>tools/qnx_arm_rt_ctrl.c</code></strong><strong>):</strong> Run <code>./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify</code> to see a <code>mlockall()</code>-wired Core-1 <code>500 Hz</code> control loop push simulated 6-DOF robot frames over a lock-free SPSC ring to <code>/dev/zram0</code> on Core 0 and freeze <code>1,500</code> pre-collision frames on <code>/dev/zram0.snap</code> in <code>15.0 us</code>. <em>(In live GUI mode, keys </em><em><code>[6]</code></em><em>/</em><em><code>[7]</code></em><em>/</em><em><code>[8]</code></em><em>/</em><em><code>[9]</code></em><em> trigger hazard, replay, reset, and pause.)</em></li>
+<li><strong>Interactive slab &amp; CoW visualizer:</strong> Explore 4 KiB slab compression, Copy-on-Write page forking, and <code>devb-ram</code> capacity bars in the browser at <a href="https://rajdeepg7000.github.io/dev-zram/" target="_blank">rajdeepg7000.github.io/dev-zram</a>.</li>
+<li><strong>Workload fit &amp; </strong><strong><code>aarch64le</code></strong><strong> boards:</strong> Use <code>dev-zram</code> for logs, kernel traces, crash cores, and telemetry rings (already-compressed JPEG/H.264 media achieves <code>~1.00x</code>). <code>build/aarch64le/*</code> cross-compiles cleanly for boards like Raspberry Pi 5—run <code>test-store-qnx</code> first and re-measure timings on physical hardware.</li>
 </ul>
-<h2 is-upgraded>Running on <code>aarch64le</code> hardware</h2>
-<p><code>make qnx</code> cross-compiles <code>build/aarch64le/{dev-zram,zramctl,zram-bench,hello-cow-snap,test-store-qnx}</code> cleanly (and <code>packaging/dev_zram_ifs.build</code> provides an <code>mkifs</code> boot-image recipe). If you deploy to a physical <code>aarch64le</code> QNX 8.0 target such as a Raspberry Pi 5, run <code>test-store-qnx</code> first and re-measure latency on hardware rather than reusing virtualized QEMU + KVM timings.</p>
 
 
       </google-codelab-step>
