@@ -1,10 +1,10 @@
 id: dev-zram-compressed-ram-resmgr
 title: Build a Compressed RAM Resource Manager (dev-zram) on QNX 8.0
-summary: Build a working ~150-line compressed RAM Resource Manager on QNX OS 8.0 using liblz4 and procmgr_ability(), then upgrade it to a zero-malloc slab driver with Copy-on-Write snapshots and a mounted fs-qnx6 filesystem.
+summary: Write a QNX OS 8.0 RAM Resource Manager from a blank C file, add liblz4 4 KiB page compression and procmgr_ability() sandboxing, and scale up to a zero-malloc slab driver with Copy-on-Write snapshots and a mounted fs-qnx6 filesystem.
 categories: Storage & Hardware
 tags: intermediate
 platforms: QEMU (x86_64)
-published: 2026-12-08
+published: 2026-12-10
 featured: false
 status: published
 authors: Rajdeep Gadgil
@@ -19,14 +19,14 @@ On **QNX OS 8.0**, device drivers and filesystems run as isolated user-space pro
 
 QNX keeps all memory in physical RAM (there is no swap, and SDP 8.0 discontinued [on-demand paging](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/kernel.html) for predictable timing). Writing continuous logs and telemetry to flash (`eMMC`) wears out the chip, while plain RAM disks (`devb-ram`) fill up 1:1. Compressing opt-in storage inside a user-space Resource Manager packs ~2–3x more real logs and traces into a fixed RAM budget without touching flash or the kernel's page-fault path.
 
-In this codelab, you will **first build and run a self-contained ~150-line compressed RAM driver** (`/dev/zram_mini`), and **then examine and run the production upgrades** in full `dev-zram` (`_IO_XTYPE_OFFSET`, zero-`malloc` 12-class slab allocator, Copy-on-Write `/dev/zram0.snap`, and mounting `fs-qnx6.so` at `/mnt/zram`).
+In this hands-on codelab, you will build upward in **three progressive stages**: first **write a ~65-line RAM Resource Manager from a blank C file** (`/dev/hello_ram`), next **add 4 KiB LZ4 page compression and capability lockdown** (`/dev/zram_mini`), and finally **examine and run the production upgrades** in full `dev-zram` (`_IO_XTYPE_OFFSET`, zero-`malloc` 12-class slab allocator, Copy-on-Write `/dev/zram0.snap`, and mounting `fs-qnx6.so` at `/mnt/zram`).
 
 ![dev-zram QNX 8.0 Architecture](img/architecture.svg)
 
 ### What you'll learn
 
-- Registering device nodes (`dispatch_create_channel`, `resmgr_attach`), daemonizing (`procmgr_daemon`), and locking down capabilities (`procmgr_ability`).
-- Compressing 4 KiB RAM pages with QNX SDP 8.0's built-in `liblz4` (`lz4/lz4.h`, `-llz4`).
+- Writing, cross-compiling (`qcc`), and running a QNX 8.0 `/dev` Resource Manager from a blank `.c` file (`dispatch_create_channel`, `resmgr_attach`, `resmgr_msgread`/`resmgr_msgwrite`, `procmgr_daemon`).
+- Adding 4 KiB page compression with QNX SDP 8.0's built-in `liblz4` (`lz4/lz4.h`, `-llz4`) and locking down privileges with `procmgr_ability()`.
 - Solving four real RTOS storage traps: thread-safe `pread`/`pwrite` (`_IO_XTYPE_OFFSET`), zero-`malloc` 12-class `mmap` slab allocation with 16 `PTHREAD_PRIO_INHERIT` stripes, under-50-us Copy-on-Write (`CoW`) snapshots (`DCMD_ZRAM_SNAPSHOT`), and `devb-loopback` / `fs-qnx6.so` block contracts.
 - Tracing IPC with `tracelogger`, benchmarking against stock `devb-ram` in identical reserved RAM, and proving user-space fault containment with `SIGKILL`.
 
@@ -57,40 +57,139 @@ set -u
 ```
 
 > aside negative
-> **Watch out for `QNX_HOST`:** Sourcing `qnxsdp-env.sh` sets `QNX_HOST` to your host toolchain directory (`~/qnx800/host/linux/x86_64`), which `qcc` requires. Never overwrite `QNX_HOST` with an SSH IP address—use `TARGET_HOST=127.0.0.1` and `TARGET_PORT=2222`.
+> **Watch out for QNX_HOST:** Sourcing `qnxsdp-env.sh` sets `QNX_HOST` to your host toolchain directory (`~/qnx800/host/linux/x86_64`), which `qcc` requires. Never overwrite `QNX_HOST` with an SSH IP address—use `TARGET_HOST=127.0.0.1` and `TARGET_PORT=2222`.
 
-## Part 1: Build /dev/zram_mini in ~150 Lines of C
+## Stage 1: Write Your First QNX Resource Manager from Scratch
 Duration: 5:00
 
-Open `examples/mini_zram_resmgr.c` (`156` lines). It implements a complete starter Resource Manager exposing `/dev/zram_mini` (`64` pages x `4 KiB` = `256 KiB`) and `/dev/zram_mini.stats`.
+Before adding compression, let's build a minimal 4 KiB in-memory Resource Manager (`/dev/hello_ram`) from an empty file so you can see every moving part of a QNX driver in ~65 lines.
 
-### 1. Header order and attaching device nodes
+Create `/tmp/hello_ram.c` (a matching copy is also saved at `examples/hello_ram.c`):
 
-On QNX SDP 8.0, include `sys/iofunc.h` **before** `sys/dispatch.h` so `RESMGR_HANDLE_T` and `RESMGR_OCB_T` resolve to `iofunc_attr_t` and `iofunc_ocb_t` rather than `void` under `-Werror`:
-
-```c
+```bash
+cat << 'EOF' > /tmp/hello_ram.c
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/iofunc.h>   /* Must precede <sys/dispatch.h> to type RESMGR_OCB_T */
 #include <sys/dispatch.h>
 #include <sys/procmgr.h>
-#include <lz4/lz4.h>
+
+static char g_buf[4096];
+
+static int hello_open(resmgr_context_t *ctp, io_open_t *msg, iofunc_attr_t *a, void *e) {
+    if (msg->connect.ioflag & O_TRUNC) a->nbytes = 0;
+    return iofunc_open_default(ctp, msg, a, e);
+}
+
+static int hello_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb) {
+    int st = iofunc_read_verify(ctp, msg, ocb, NULL);
+    if (st != EOK) return st;
+    if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) return ENOSYS;
+
+    size_t len = (size_t)ocb->attr->nbytes;
+    size_t off = (ocb->offset < (off64_t)len) ? (size_t)ocb->offset : len;
+    size_t n = (msg->i.nbytes < len - off) ? msg->i.nbytes : (len - off);
+    if (n > 0 && resmgr_msgwrite(ctp, g_buf + off, n, 0) < 0) return errno;
+    ocb->offset += (off64_t)n;
+    _IO_SET_READ_NBYTES(ctp, (long)n);
+    return _RESMGR_NPARTS(0);
+}
+
+static int hello_write(resmgr_context_t *ctp, io_write_t *msg, iofunc_ocb_t *ocb) {
+    int st = iofunc_write_verify(ctp, msg, ocb, NULL);
+    if (st != EOK) return st;
+    if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) return ENOSYS;
+    if (ocb->offset >= (off64_t)sizeof(g_buf)) return ENOSPC;
+
+    size_t off = (size_t)ocb->offset;
+    size_t n = (msg->i.nbytes < sizeof(g_buf) - off) ? msg->i.nbytes : (sizeof(g_buf) - off);
+    if (resmgr_msgread(ctp, g_buf + off, n, (size_t)ctp->offset + sizeof(msg->i)) != (ssize_t)n)
+        return EFAULT;
+    ocb->offset += (off64_t)n;
+    if (ocb->offset > ocb->attr->nbytes) ocb->attr->nbytes = (off_t)ocb->offset;
+    _IO_SET_WRITE_NBYTES(ctp, (long)n);
+    return _RESMGR_NPARTS(0);
+}
+
+int main(void) {
+    dispatch_t *dpp = dispatch_create_channel(-1, DISPATCH_FLAG_NOLOCK);
+    resmgr_connect_funcs_t cf;
+    resmgr_io_funcs_t iof;
+    iofunc_attr_t attr;
+    if (!dpp) return EXIT_FAILURE;
+
+    iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cf, _RESMGR_IO_NFUNCS, &iof);
+    cf.open = hello_open; iof.read = hello_read; iof.write = hello_write;
+    iofunc_attr_init(&attr, S_IFREG | 0660, NULL, NULL);
+
+    resmgr_attr_t ra = { .nparts_max = 1, .msg_max_size = 4096 };
+    if (resmgr_attach(dpp, &ra, "/dev/hello_ram", _FTYPE_ANY, 0, &cf, &iof, &attr) < 0)
+        return EXIT_FAILURE;
+    if (procmgr_daemon(EXIT_SUCCESS, PROCMGR_DAEMON_NOCHDIR) < 0) return EXIT_FAILURE;
+
+    for (dispatch_context_t *ctp = dispatch_context_alloc(dpp); ctp && (ctp = dispatch_block(ctp)); )
+        dispatch_handler(ctp);
+    return EXIT_SUCCESS;
+}
+EOF
 ```
 
-In `main()`, `dispatch_create_channel()` creates the IPC channel, `iofunc_func_init()` wires default POSIX handlers (`stat`, `lseek`, `close`), and `resmgr_attach()` registers both paths in `procnto`'s pathname prefix tree:
+### What those 65 lines just did
 
-```c
-iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cf, _RESMGR_IO_NFUNCS, &iof);
-cf.open = mini_open; iof.read = mini_read; iof.write = mini_write;
+1. **Header order** (`sys/iofunc.h` before `sys/dispatch.h`): Lets QNX type `ocb` as `iofunc_ocb_t *` instead of `void *` under `-Werror`.
+2. **POSIX table defaults** (`iofunc_func_init` + `resmgr_attach`): Registers `/dev/hello_ram` in `procnto`'s pathname tree with working `stat()`, `lseek()`, and `close()` out of the box—you only override `open`, `read`, and `write`.
+3. **Kernel-mediated IPC** (`resmgr_msgread` / `resmgr_msgwrite`): Copies payload bytes safely between the client's address space and `g_buf` across the microkernel boundary.
 
-resmgr_attach(dpp, &ra, "/dev/zram_mini", _FTYPE_ANY, 0, &cf, &iof, &data_n.attr);
-resmgr_attach(dpp, &ra, "/dev/zram_mini.stats", _FTYPE_ANY, 0, &cf, &iof, &stats_n.attr);
+Cross-compile `/tmp/hello_ram.c` with `qcc`, check that `file` reports QNX's dynamic linker (`/usr/lib/ldqnx-64.so.2`), boot QEMU, and test your new `/dev/hello_ram` driver on QNX 8.0:
+
+```bash
+qcc -Vgcc_ntox86_64 -O2 -Wall -Wextra -Werror -std=gnu11 /tmp/hello_ram.c -o /tmp/hello-ram
+file /tmp/hello-ram
+
+./scripts/start_qemu.sh
+scp -P 2222 /tmp/hello-ram root@127.0.0.1:/tmp/
+
+ssh -p 2222 root@127.0.0.1 '
+  slay -f hello-ram >/dev/null 2>&1 || true
+  /tmp/hello-ram
+  echo "Hello from my first QNX 8.0 Resource Manager!" > /dev/hello_ram
+  ls -la /dev/hello_ram
+  cat /dev/hello_ram
+  slay -f hello-ram >/dev/null 2>&1 || true
+'
 ```
 
-### 2. Post-attach privilege lockdown (`procmgr_ability`)
+Expected output (measured on QNX 8.0 QEMU + KVM):
 
-Once `/dev/zram_mini` is attached, a RAM storage server never needs to spawn processes, claim new paths, or map physical memory. `mini_zram_resmgr.c` detaches via `procmgr_daemon()` and permanently locks out unneeded abilities across both root and non-root domains:
+```text
+/tmp/hello-ram: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /usr/lib/ldqnx-64.so.2
+-rw-rw----  1 root root 46 2026-12-10 16:40 /dev/hello_ram
+Hello from my first QNX 8.0 Resource Manager!
+```
+
+## Stage 2: Add liblz4 Page Compression & Privilege Lockdown
+Duration: 4:00
+
+Now open `examples/mini_zram_resmgr.c` (`156` lines). It takes the exact `hello_ram.c` skeleton you just ran and adds **two upgrades** to create `/dev/zram_mini` (`64` x `4 KiB` pages = `256 KiB`) plus a live `/dev/zram_mini.stats` readout node:
+
+### Upgrade 1: 4 KiB page compression with QNX's `liblz4` (`-llz4`)
+
+Instead of writing into a flat `g_buf[4096]`, `mini_write()` slices writes into 4 KiB pages and calls `store_page()`, which shrinks each page with `LZ4_compress_default()` (falling back to raw 4,096-byte storage if incompressible so headers never expand a page):
 
 ```c
-procmgr_daemon(EXIT_SUCCESS, PROCMGR_DAEMON_NOCHDIR);
+char tmp[LZ4_COMPRESSBOUND(PAGE_SZ)];
+int cbytes = LZ4_compress_default(in, tmp, (int)PAGE_SZ, (int)sizeof(tmp));
+bool raw = (cbytes <= 0 || (size_t)cbytes >= PAGE_SZ);
+size_t len = raw ? PAGE_SZ : (size_t)cbytes;
+```
+
+### Upgrade 2: Post-attach privilege lockdown (`procmgr_ability`)
+
+Once `/dev/zram_mini` is attached, a RAM storage driver never needs to spawn child processes, claim new paths, or map physical memory. Right after `procmgr_daemon()`, we permanently lock out those capabilities across both root and non-root domains:
+
+```c
 procmgr_ability(0,
     PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | PROCMGR_AID_SPAWN,
     PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | PROCMGR_AID_FORK,
@@ -99,28 +198,16 @@ procmgr_ability(0,
     PROCMGR_AID_EOL);
 ```
 
-### 3. Compressing 4 KiB pages with `liblz4`
-
-In `mini_write()`, incoming bytes are copied out of the client's message buffer via `resmgr_msgread(ctp, ..., ctp->offset + sizeof(msg->i) + done)` and passed to `store_page()`, which compresses 4 KiB blocks with `LZ4_compress_default()` (falling back to raw 4,096-byte storage if incompressible so headers never expand a page).
-
-## Compile and Run /dev/zram_mini on QNX 8.0
-Duration: 3:00
-
-Compile `examples/mini_zram_resmgr.c` directly with `qcc`, boot the QNX 8.0 QEMU VM, and copy `mini-zram` plus `liblz4.so.1` to `/tmp`:
+Compile `examples/mini_zram_resmgr.c` with `-llz4`, copy `mini-zram` and `liblz4.so.1` to QNX 8.0, pour real `slog2info` system logs into `/dev/zram_mini`, and inspect the compression ratio:
 
 ```bash
 mkdir -p build/x86_64
 qcc -Vgcc_ntox86_64 -O2 -Wall -Wextra -Werror -std=gnu11 \
   examples/mini_zram_resmgr.c -o build/x86_64/mini-zram -llz4
 
-./scripts/start_qemu.sh
 scp -P 2222 "$QNX_TARGET/x86_64/usr/lib/liblz4.so.1" \
   build/x86_64/mini-zram root@127.0.0.1:/tmp/
-```
 
-SSH into QNX 8.0, launch `/tmp/mini-zram`, redirect live QNX `slog2info` logs into `/dev/zram_mini`, check the compression ratio, and read back the decompressed log lines:
-
-```bash
 ssh -p 2222 root@127.0.0.1 '
   export PATH=/proc/boot:/system/bin:/bin:/usr/bin:/sbin:/usr/sbin
   export LD_LIBRARY_PATH=/tmp:/proc/boot:/system/lib:/lib:/usr/lib
@@ -146,16 +233,16 @@ Dec 08 17:32:42.927               pci_server.28676              pci_log      0  
 Dec 08 17:32:43.241               pci_server.28676              pci_log      0  INFO ,1,-10,0 [28676:1]: + PCI Server v3.2 init complete, OK [(PCI_ERR_OK)] +
 ```
 
-In 156 lines of C, `32,768` bytes of live QNX `slog2` logs compressed down to `8,217` bytes (**`3.99x`**) and decompressed back line-for-line.
+`32,768` bytes of live QNX `slog2` logs compressed down to `8,217` bytes (**3.99x**) and decompressed back line-for-line.
 
-## Part 2: Four RTOS Traps Solved in Full dev-zram
+## Stage 3: Four RTOS Traps Solved in Full dev-zram
 Duration: 5:00
 
-`mini_zram_resmgr.c` is great for learning the Resource Manager loop, **but four RTOS traps break it under real workloads**. Inspect `src/dev_zram.c` and `src/zram_store.c` to see how full `dev-zram` solves each one:
+`mini_zram_resmgr.c` works cleanly for single-threaded shell redirects, **but four RTOS traps break it under production workloads**. Inspect `src/dev_zram.c` and `src/zram_store.c` to see how full `dev-zram` solves each one:
 
 ### Trap 1: Concurrent `pread()` / `pwrite()` (`_IO_XTYPE_OFFSET`)
 
-Notice `mini_read` rejected any `xtype != _IO_XTYPE_NONE`. Multi-threaded clients and block drivers issue `pread()` and `pwrite()`, which set `_IO_XTYPE_OFFSET` and place a `struct _xtype_offset` right after `msg->i` without mutating `ocb->offset`:
+Notice both `hello_ram.c` and `mini_zram_resmgr.c` rejected any `xtype != _IO_XTYPE_NONE`. Multi-threaded clients and filesystems issue `pread()` and `pwrite()`, which set `_IO_XTYPE_OFFSET` and place a `struct _xtype_offset` right after `msg->i` without mutating `ocb->offset`:
 
 ```c
 /* src/dev_zram.c: stateless pread()/pwrite() vs stateful read()/write() */
@@ -175,8 +262,8 @@ if (xtype == _IO_XTYPE_NONE) {
 ### Trap 2: Heap fragmentation and lock contention (`runtime_malloc_calls = 0`)
 
 Calling `malloc(len)` on every 4 KiB write fragments the heap over hours of logging and stalls real-time callers on allocator locks:
-- **Static OCB & worker pools (`src/dev_zram.c`):** Binds a 64-slot bitmap OCB allocator via `iofunc_funcs_t` and pre-reserves worker threads with `POOL_FLAG_RESERVE`.
-- **12-class `mmap` slab & 16 PI stripes (`src/zram_store.c`):** Carves one startup `mmap(MAP_PRIVATE | MAP_ANON)` arena into 4 KiB backing pages serving **12 size classes** (`128..4096 B`) with O(1) free-page reclamation and zero-page deduplication (`ZRAM_PAGE_ZERO`, `0` slab bytes). Stack `LZ4_compress_fast_extState()` runs **outside** **16 `PTHREAD_PRIO_INHERIT` stripe mutexes** (`16` stripes keep contention low while cutting whole-device snapshot `SyncMutexLock` kernel traps 4x compared to `64` stripes).
+- **Static OCB and worker pools** (`src/dev_zram.c`): Binds a 64-slot bitmap OCB allocator via `iofunc_funcs_t` and pre-reserves worker threads with `POOL_FLAG_RESERVE`.
+- **12-class mmap slab and 16 PI stripes** (`src/zram_store.c`): Carves one startup `mmap(MAP_PRIVATE | MAP_ANON)` arena into 4 KiB backing pages serving **12 size classes** (`128..4096 B`) with O(1) free-page reclamation and zero-page deduplication (`ZRAM_PAGE_ZERO`, `0` slab bytes). Stack `LZ4_compress_fast_extState()` runs **outside 16 priority-inheriting stripe mutexes** (`PTHREAD_PRIO_INHERIT`; `16` stripes keep contention low while cutting whole-device snapshot `SyncMutexLock` kernel traps 4x compared to `64` stripes).
 
 ### Trap 3: Freezing crash evidence (`DCMD_ZRAM_SNAPSHOT` + CoW)
 
@@ -200,9 +287,9 @@ make test-host && make qnx
 ```
 
 > aside positive
-> **POSIX threads on `qcc`:** `Makefile` links `-llz4 -lzstd -lslog2` without `-pthread` because `pthread_*` and `PTHREAD_PRIO_INHERIT` live natively in QNX `libc`.
+> **POSIX threads on qcc:** `Makefile` links `-llz4 -lzstd -lslog2` without `-pthread` because `pthread_*` and `PTHREAD_PRIO_INHERIT` live natively in QNX `libc`.
 
-Now start `dev-zram`, run `examples/hello_cow_snap.c` (which writes `"BEFORE_COLLISION_FRAME_001"`, fires `DCMD_ZRAM_SNAPSHOT`, overwrites block 0 with `"AFTER_OVERWRITE_LIVE_SLOT"`, and reads both `/dev/zram0` and `/dev/zram0.snap`), and mount a power-safe **`fs-qnx6.so`** filesystem at `/mnt/zram`:
+Now start `dev-zram`, run `examples/hello_cow_snap.c` (which writes `"BEFORE_COLLISION_FRAME_001"`, fires `DCMD_ZRAM_SNAPSHOT`, overwrites block 0 with `"AFTER_OVERWRITE_LIVE_SLOT"`, and reads both `/dev/zram0` and `/dev/zram0.snap`), and mount a **power-safe QNX6 filesystem** (`fs-qnx6.so`) at `/mnt/zram`:
 
 ```bash
 ssh -p 2222 root@127.0.0.1 '
@@ -281,11 +368,11 @@ Both `devb-ram` and `dev-zram` reserve their `16 MiB` arena upfront (`Measured o
 
 | Workload (`16 MiB` reserved each) | `devb-ram` stored | `dev-zram` stored | Write throughput | Read throughput |
 | :--- | :--- | :--- | :--- | :--- |
-| Live QNX `slog2info` logs | `16.0 MiB` | **`46.64 MiB` (`2.92x`)** | `104.87 -> 111.57 MB/s` (`+6.39%`) | `137.39 -> 119.85 MB/s` (`-12.77%`) |
-| Mixed `slog2` + trace + `procnto` ELF | `16.0 MiB` | **`27.12 MiB` (`1.70x`)** | `113.57 -> 90.70 MB/s` (`-20.14%`) | `137.25 -> 122.86 MB/s` (`-10.48%`) |
+| Live QNX `slog2info` logs | `16.0 MiB` | **46.64 MiB (2.92x)** | `104.87 -> 111.57 MB/s` (`+6.39%`) | `137.39 -> 119.85 MB/s` (`-12.77%`) |
+| Mixed `slog2` + trace + `procnto` ELF | `16.0 MiB` | **27.12 MiB (1.70x)** | `113.57 -> 90.70 MB/s` (`-20.14%`) | `137.25 -> 122.86 MB/s` (`-10.48%`) |
 
-- **13-file real-data corpus (`11.32 MB`, `13/13` CRC32 PASS):** `1.81x` with zeros / `1.72x` without on `liblz4` (`1.80x` 4 KB `lz4` CLI) and `2.33x` / `2.21x` with idle `libzstd` (`slog2`: `4.34x` -> `6.45x`; camera PNG/JPEG control: **`1.00x`** raw fallback).
-- **`2x SIGKILL` fault containment (`crash_isolation_report.json`):** Force-killing `dev-zram` mid-write (`slay -f -s SIGKILL dev-zram`) across 3 PIDs (`1228822 -> 1658904 -> 2121752`) recovered in **22.26 ms** mean time (`kernel_panic = false`, post-restart I/O verified) while a wired `500 Hz` loop on Core 1 recorded **0 deadline misses**.
+- **13-file real-data corpus** (`11.32 MB`, `13/13` CRC32 PASS): `1.81x` with zeros / `1.72x` without on `liblz4` (`1.80x` 4 KB `lz4` CLI) and `2.33x` / `2.21x` with idle `libzstd` (`slog2`: `4.34x` -> `6.45x`; camera PNG/JPEG control: **1.00x** raw fallback).
+- **2x SIGKILL fault containment** (`crash_isolation_report.json`): Force-killing `dev-zram` mid-write (`slay -f -s SIGKILL dev-zram`) across 3 PIDs (`1228822 -> 1658904 -> 2121752`) recovered in **22.26 ms** mean time (`kernel_panic = false`, post-restart I/O verified) while a wired `500 Hz` loop on Core 1 recorded **0 deadline misses**.
 
 ## Wrap-Up and Going Further
 Duration: 2:00
@@ -299,6 +386,6 @@ cd ~/projects/dev-zram
 
 ### Going further
 
-- **Core-isolated `500 Hz` flight recorder (`tools/qnx_arm_rt_ctrl.c`):** Run `./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify` to see a `mlockall()`-wired Core-1 `500 Hz` control loop push simulated 6-DOF robot frames over a lock-free SPSC ring to `/dev/zram0` on Core 0 and freeze `1,500` pre-collision frames on `/dev/zram0.snap` in `15.0 us`. *(In live GUI mode, keys `[6]`/`[7]`/`[8]`/`[9]` trigger hazard, replay, reset, and pause.)*
+- **Core-isolated 500 Hz flight recorder** (`tools/qnx_arm_rt_ctrl.c`): Run `./demos/physical_ai_arm/run_physical_ai_demo.sh --headless-verify` to see a `mlockall()`-wired Core-1 `500 Hz` control loop push simulated 6-DOF robot frames over a lock-free SPSC ring to `/dev/zram0` on Core 0 and freeze `1,500` pre-collision frames on `/dev/zram0.snap` in `15.0 us`. *(In live GUI mode, keys `[6]`/`[7]`/`[8]`/`[9]` trigger hazard, replay, reset, and pause.)*
 - **Interactive slab & CoW visualizer:** Explore 4 KiB slab compression, Copy-on-Write page forking, and `devb-ram` capacity bars in the browser at [rajdeepg7000.github.io/dev-zram](https://rajdeepg7000.github.io/dev-zram/).
-- **Workload fit & `aarch64le` boards:** Use `dev-zram` for logs, kernel traces, crash cores, and telemetry rings (already-compressed JPEG/H.264 media achieves `~1.00x`). `build/aarch64le/*` cross-compiles cleanly for boards like Raspberry Pi 5—run `test-store-qnx` first and re-measure timings on physical hardware.
+- **Workload fit & ARM64 boards:** Use `dev-zram` for logs, kernel traces, crash cores, and telemetry rings (already-compressed JPEG/H.264 media achieves `~1.00x`). `build/aarch64le/*` cross-compiles cleanly for boards like Raspberry Pi 5—run `test-store-qnx` first and re-measure timings on physical hardware.
