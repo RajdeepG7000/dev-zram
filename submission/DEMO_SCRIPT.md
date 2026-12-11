@@ -7,11 +7,11 @@
 
 ---
 
-## Timing Breakdown (`155s` = `2:35` Total, `316` Words)
+## Timing Breakdown (`155s` = `2:35` Total, `321` Words)
 
 | Beat | Timestamp | Duration | Words / Rate | Focus |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Problem** | `0:00 – 0:15` | `15s` | `32w` (`128 WPM`) | `21V-035` flash wear (Linux units) + QNX keeps all memory in physical RAM (no swap) |
+| **1. What, Who For & Problem** | `0:00 – 0:15` | `15s` | `37w` (`148 WPM`) | What `dev-zram` is + who it's for (QNX 8.0 vehicles/robots/medical) + `21V-035` Linux flash wear & physical RAM |
 | **2. Live QNX Terminal Proof** | `0:15 – 0:55` | `40s` | `79w` (`119 WPM`) | `pidin`, `/dev/zram0*`, `procmgr_ability` in `slog2`, `/mnt/zram` `fs-qnx6` mount, `test-store-qnx` `6/6` PASS |
 | **3. Same-RAM Capacity & Cost** | `0:55 – 1:15` | `20s` | `42w` (`126 WPM`) | `16 MiB devb-ram` vs `16 MiB dev-zram`: `2.92x` / `1.70x`, up to `20%` throughput cost |
 | **4. `SIGKILL` Crash-Restart** | `1:15 – 1:30` | `15s` | `32w` (`128 WPM`) | `2x SIGKILL`, `22.26 ms` restart, `0` misses on Core 1 |
@@ -22,11 +22,11 @@
 
 ## Beat-by-Beat Script
 
-### Beat 1 — `0:00 – 0:15` (`15s`, `32 words` @ `128 WPM`) | Problem
+### Beat 1 — `0:00 – 0:15` (`15s`, `37 words`) | What We Built, Who It's For & Problem
 - **On Screen:**
-  - Black title card -> `README.md` "Why `dev-zram` Exists" section, highlighting the NHTSA `21V-035` link and the note that QNX keeps all memory in physical RAM (there's no swap) while SDP 8.0 also discontinued on-demand paging for predictable timing.
+  - `0:00 – 0:02.5`: Crisp title card -> `0:02.5 – 0:15`: Live Interactive Explainer (`48 × 4 KiB` compressed slab grid + plain-English use cases highlighting `NHTSA Recall 21V-035` Linux flash wear and QNX physical RAM with no swap / discontinued demand paging).
 - **Voiceover:**
-  > *"Continuous logging wore out eMMC flash in 134,951 Teslas under recall 21V-035 — Linux units, not QNX. QNX keeps all memory in physical RAM with no swap. Where do logs and traces go?"*
+  > *"`dev-zram` is a compressed RAM disk and crash flight recorder for QNX 8.0 vehicles, robots, and medical devices. Continuous logging wears out flash — like recall 21V-035 on Linux — while QNX keeps all memory in fixed physical RAM."*
 
 ---
 
@@ -52,7 +52,7 @@
 
 ### Beat 4 — `1:15 – 1:30` (`15s`, `32 words` @ `128 WPM`) | `SIGKILL` Crash-Restart
 - **On Screen:**
-  - Split view: QNX terminal running `slay -f -s SIGKILL dev-zram` (PID `1228822` disappears, `1658904` then `2121752` appear) next to the interactive explainer (`kill -9 Driver` + `22.26 ms` recovery proof card, `0` deadline misses on Core-1 `500 Hz`).
+  - Split view: Live QNX 8.0 SSH PTY running `slay -f -Q -s SIGKILL dev-zram` twice (`pidin` verifies three distinct PIDs across two live respawns + `hello-cow-snap` `[PASS]`) next to the interactive explainer (`kill -9 Driver` + `22.26 ms` recovery proof card from `crash_isolation_report.json` PIDs `1228822 -> 1658904 -> 2121752`, `0` deadline misses on Core-1 `500 Hz`).
 - **Voiceover:**
   > *"Now we `SIGKILL` `dev-zram` mid-write — twice. On a microkernel, the driver is just a process: it restarts in 22 milliseconds, the kernel never panics, and Core 1's 500-hertz loop misses zero deadlines."*
 
