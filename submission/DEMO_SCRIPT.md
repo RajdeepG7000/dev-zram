@@ -24,7 +24,7 @@
 
 ### Beat 1 — `0:00 – 0:15` (`15s`, `37 words`) | What We Built, Who It's For & Problem
 - **On Screen:**
-  - `0:00 – 0:02.5`: Crisp title card -> `0:02.5 – 0:15`: Live Interactive Explainer (`48 × 4 KiB` compressed slab grid + plain-English use cases highlighting `NHTSA Recall 21V-035` Linux flash wear and QNX physical RAM with no swap / discontinued demand paging).
+  - `0:00 – 0:06`: Crisp title card (`6s` readable hold over sentence 1) -> `0:06 – 0:15`: Live Interactive Explainer (`48 × 4 KiB` compressed slab grid + plain-English use cases highlighting `NHTSA Recall 21V-035` Linux flash wear and QNX physical RAM with no swap / discontinued demand paging).
 - **Voiceover:**
   > *"`dev-zram` is a compressed RAM disk and crash flight recorder for QNX 8.0 vehicles, robots, and medical devices. Continuous logging wears out flash — like recall 21V-035 on Linux — while QNX keeps all memory in fixed physical RAM."*
 
